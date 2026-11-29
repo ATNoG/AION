@@ -1,0 +1,40 @@
+{
+  "name": "pei-nwdaf-frontend",
+  "version": "1.0.0",
+  "description": "Frontend repository for the nwdaf project",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ATNoG/pei-nwdaf-frontend.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/ATNoG/pei-nwdaf-frontend/issues"
+  },
+  "homepage": "https://github.com/ATNoG/pei-nwdaf-frontend#readme",
+  "dependencies": {
+    "chart.js": "^4.4.0",
+    "keycloak-js": "^26.2.3",
+    "react": "^19.2.0",
+    "react-chartjs-2": "^5.2.0",
+    "react-dom": "^19.2.0",
+    "react-icons": "^4.x.x",
+    "react-router-dom": "^7.10.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.17",
+    "@vitejs/plugin-react": "^5.1.1",
+    "autoprefixer": "^10.4.22",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^4.1.17",
+    "vite": "^7.2.6"
+  }
+}
