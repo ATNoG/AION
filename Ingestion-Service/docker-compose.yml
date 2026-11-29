@@ -1,0 +1,36 @@
+services:
+  data-ingestion:
+    container_name: data-ingestion
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "7000:7000"
+    environment:
+      - KAFKA_HOST=${KAFKA_HOST}
+      - KAFKA_PORT=${KAFKA_PORT}
+      - KAFKA_TOPIC=network.data.ingested
+      - CORS_ORIGINS=${DASHBOARD_URL},http://localhost:3000,http://127.0.0.1:5173
+      - POLICY_SERVICE_URL=${POLICY_SERVICE_URL}
+      - POLICY_COMPONENT_ID=data-ingestion
+      - POLICY_ENABLED=${POLICY_ENABLED}
+      - POLICY_ROLENAME=ingestion
+      - HOST=${INGESTION_HOST:-data-ingestion}
+      - PORT=7000
+      - PRODUCER_MAX_TIMEOUT=30
+      - REGISTRY_DB=/data/registry.db
+      - DEV_MODE=${DEV_MODE:-false}
+      - KEYCLOAK_URL=${KEYCLOAK_URL:-http://keycloak:8080/auth}
+      - POLICY_HEARTBEAT_INTERVAL=${POLICY_HEARTBEAT_INTERVAL:-30}
+      - KEYCLOAK_REALM=${KEYCLOAK_REALM:-aion}
+    volumes:
+      - registry-data:/data
+    networks:
+      - nwdaf-network
+
+volumes:
+  registry-data:
+
+networks:
+  nwdaf-network:
+    name: nwdaf-network
