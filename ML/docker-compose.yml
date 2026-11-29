@@ -1,0 +1,227 @@
+volumes:
+  pgdata:
+  rustfs-data:
+
+services:
+  mlservice:
+    container_name: pei-ml
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.main
+    image: pei-ml-service:latest
+    ports:
+      - "8060:8060"
+    environment:
+      - API_HOST=0.0.0.0
+      - API_PORT=${ML_PORT}
+      - LOG_LEVEL=${LOG_LEVEL}
+      - MLFLOW_TRACKING_URI=${MLFLOW_TRACKING_URI}
+      - MLFLOW_S3_ENDPOINT_URL=${MLFLOW_S3_ENDPOINT_URL}
+      - AWS_ACCESS_KEY_ID=${RUSTFS_ACCESS_KEY}
+      - AWS_SECRET_ACCESS_KEY=${RUSTFS_SECRET_KEY}
+      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
+      - DATA_STORAGE_API_URL=${DATA_STORAGE_API_URL}
+      - DATA_STORAGE_EXAMPLE_ENDPOINT=${DATA_STORAGE_EXAMPLE_ENDPOINT}
+      - DATA_STORAGE_DATA_ENDPOINT=${DATA_STORAGE_DATA_ENDPOINT}
+      - DATA_STORAGE_CELL_ENDPOINT=${DATA_STORAGE_CELL_ENDPOINT}
+      - DATA_STORAGE_EXCLUDED_FIELDS=${DATA_STORAGE_EXCLUDED_FIELDS}
+      - DATABASE_URL=${DATABASE_URL}
+      - KAFKA_HOST=${KAFKA_HOST:-kafka}
+      - KAFKA_PORT=${KAFKA_PORT:-9092}
+      - KAFKA_INPUT_TOPIC=${KAFKA_INPUT_TOPIC:-network.data.processed}
+      - KAFKA_OUTPUT_TOPIC=${KAFKA_OUTPUT_TOPIC:-network.ml.results}
+      - KAFKA_ENABLED=${KAFKA_ENABLED:-true}
+      - KAFKA_DEBOUNCE_SECONDS=${KAFKA_DEBOUNCE_SECONDS:-30}
+      - MONITORING_ENABLED=${MONITORING_ENABLED:-true}
+      - MONITORING_INTERVAL_SECONDS=${MONITORING_INTERVAL_SECONDS:-300}
+      - MONITORING_TRIGGER_MODE=${MONITORING_TRIGGER_MODE:-time}
+      - MONITORING_DEGRADATION_FACTOR=${MONITORING_DEGRADATION_FACTOR:-1.5}
+      - SLACK_NOTIFY=${SLACK_NOTIFY:-false}
+      - SLACK_WEBHOOK_URL=${SLACK_WEBHOOK_URL}
+      - POLICY_SERVICE_URL=${POLICY_SERVICE_URL:-http://policy-service:8788}
+      - POLICY_COMPONENT_ID=${POLICY_COMPONENT_ID:-ml-service}
+      - POLICY_ENABLED=${POLICY_ENABLED:-true}
+      - POLICY_FAILOPEN=${POLICY_FAILOPEN:-true}
+      - POLICY_ROLENAME=${POLICY_ROLENAME:-ML}
+      - TRAIN_USE_KUBE=${TRAIN_USE_KUBE:-false}
+      - TRAIN_KUBE_HOST=${TRAIN_KUBE_HOST}
+      - TRAIN_KUBE_TOKEN=${TRAIN_KUBE_TOKEN}
+      - TRAIN_KUBE_CA_CERT=${TRAIN_KUBE_CA_CERT}
+      - TRAIN_KUBE_NAMESPACE=${TRAIN_KUBE_NAMESPACE}
+      - TRAIN_KUBE_IMAGE=${TRAIN_KUBE_IMAGE}
+      - TRAIN_MAX_EPOCHS=${TRAIN_MAX_EPOCHS:-100}
+      - TRAIN_KUBE_MLFLOW_URI=${TRAIN_KUBE_MLFLOW_URI:-}
+      - TRAIN_KUBE_MLFLOW_S3=${TRAIN_KUBE_MLFLOW_S3:-}
+      - TRAIN_KUBE_DB_URL=${TRAIN_KUBE_DB_URL:-}
+      - TRAIN_KUBE_DATA_STORAGE_URL=${TRAIN_KUBE_DATA_STORAGE_URL:-}
+      - TRAIN_KUBE_KEYCLOAK_URL=${TRAIN_KUBE_KEYCLOAK_URL:-}
+      - ADD_TEST_MODELS=${ADD_TEST_MODELS:-false}
+      - ENCRYPTION_ENABLED=${ENCRYPTION_ENABLED:-false}
+      - DLT_ENABLED=${DLT_ENABLED:-false}
+      - DLT_SIDECAR_URL=${DLT_SIDECAR_URL:-http://fabric-client-sidecar:8080}
+      - DLT_TIMEOUT=${DLT_TIMEOUT:-10.0}
+      - DEV_MODE=${DEV_MODE:-false}
+      - KEYCLOAK_URL=${KEYCLOAK_URL:-http://keycloak:8080/auth}
+      - KEYCLOAK_REALM=${KEYCLOAK_REALM:-aion}
+      - KEYCLOAK_CLIENT_ID=${KEYCLOAK_CLIENT_ID:-aion-services}
+      - ML_SERVICE_KC_USER=${ML_SERVICE_KC_USER:-ml-service}
+      - ML_SERVICE_KC_PASSWORD=${ML_SERVICE_KC_PASSWORD:-ml-service}
+      - INFERENCE_WORKER_URL=${INFERENCE_WORKER_URL:-http://inference-worker:8061}
+    networks:
+      - nwdaf-ml
+      - nwdaf-network
+      - inference_network
+    restart: unless-stopped
+    depends_on:
+      mlflow:
+        condition: service_healthy
+      inference-worker:
+        condition: service_healthy
+
+  inference-worker:
+    image: pei-ml-service:latest
+    command:
+      [
+        "/app/.venv/bin/python",
+        "-m",
+        "uvicorn",
+        "src.workers.inference_worker:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8061",
+        "--workers",
+        "2",
+        "--loop",
+        "uvloop",
+      ]
+    environment:
+      - LOG_LEVEL=${LOG_LEVEL}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /root/.cache
+    networks:
+      - inference_network
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8061/health')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.postgres
+    container_name: mlflow-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_HOST_AUTH_METHOD: md5
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - nwdaf-ml
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rustfs:
+    image: rustfs/rustfs:1.0.4
+    container_name: mlflow-rustfs
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+    volumes:
+      - rustfs-data:/data
+    ports:
+      - "${RUSTFS_HOST_PORT}:9000"
+      - "${RUSTFS_CONSOLE_HOST_PORT}:9001"
+    networks:
+      - nwdaf-ml
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:${MLFLOW_VERSION}
+    container_name: mlflow-server
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    networks:
+      - nwdaf-ml
+      - nwdaf-network
+    environment:
+      # Backend store URI built from vars
+      MLFLOW_BACKEND_STORE_URI: ${MLFLOW_BACKEND_STORE_URI}
+
+      # S3/Rustfs settings
+      MLFLOW_S3_ENDPOINT_URL: ${MLFLOW_S3_ENDPOINT_URL}
+      MLFLOW_DEFAULT_ARTIFACT_ROOT: ${MLFLOW_DEFAULT_ARTIFACT_ROOT}
+      AWS_ACCESS_KEY_ID: ${RUSTFS_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${RUSTFS_SECRET_KEY}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION}
+      MLFLOW_S3_IGNORE_TLS: "true"
+
+      # Server host/port
+      MLFLOW_BIND_HOST: ${MLFLOW_BIND_HOST:-0.0.0.0}
+      MLFLOW_PORT: ${MLFLOW_PORT}
+
+    # FIX: ASTERISK IS AN AWFUL CHOICE!!! DEVELOPMENT ONLY
+    command:
+      - /bin/bash
+      - -c
+      - |
+        pip install --no-cache-dir psycopg2-binary boto3
+        python -c "import boto3,os; s3=boto3.client('s3',endpoint_url=os.environ['MLFLOW_S3_ENDPOINT_URL']); b='${RUSTFS_BUCKET:-mlflow}'; b in [x['Name'] for x in s3.list_buckets().get('Buckets',[])] or s3.create_bucket(Bucket=b)"
+        mlflow server \
+          --backend-store-uri "${MLFLOW_BACKEND_STORE_URI}" \
+          --default-artifact-root "${MLFLOW_DEFAULT_ARTIFACT_ROOT}" \
+          --host "${MLFLOW_BIND_HOST}" \
+          --port "${MLFLOW_PORT}" \
+          --allowed-hosts "*"
+    ports:
+      - "${MLFLOW_PORT}:${MLFLOW_PORT}"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:${MLFLOW_PORT}/health')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+networks:
+  nwdaf-ml:
+    driver: bridge
+  nwdaf-network:
+    name: nwdaf-network
+  inference_network:
+    driver: bridge
+    internal: true
