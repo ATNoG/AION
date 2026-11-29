@@ -1,0 +1,100 @@
+// ###############################
+// #### Metrics Configuration ####
+// ###############################
+
+// Host Cadvisor on the Docker socket to expose container metrics.
+prometheus.exporter.cadvisor "example" {
+  docker_only = true
+}
+
+discovery.relabel "example" {
+    targets = prometheus.exporter.cadvisor.example.targets
+
+    rule {
+        target_label = "job"
+        replacement  = "integrations/docker"
+    }
+
+    rule {
+        target_label = "instance"
+        replacement  = constants.hostname
+    }
+}
+
+// Configure a prometheus.scrape component to collect cadvisor metrics.
+prometheus.scrape "scraper" {
+  targets    = discovery.relabel.example.output
+  forward_to = [ prometheus.remote_write.demo.receiver ]
+
+
+  scrape_interval = "10s"
+}
+
+// Scrape ML service training resource metrics.
+// Set ML_SERVICE_URL (host:port) only on the VM running the ML service.
+// On other VMs leave it empty — the scrape will fail silently without affecting Alloy.
+prometheus.scrape "ml_service" {
+  targets         = [{"__address__" = env("ML_SERVICE_URL"), "__metrics_path__" = "/v1/resources/metrics"}]
+  forward_to      = [prometheus.remote_write.demo.receiver]
+  scrape_interval = "15s"
+}
+
+// Configure a prometheus.remote_write component to send metrics to a Prometheus server.
+prometheus.remote_write "demo" {
+  endpoint {
+    url = env("PROMETHEUS_URL")
+  }
+}
+
+// ###############################
+// #### Logging Configuration ####
+// ###############################
+
+// Discover Docker containers and extract metadata.
+discovery.docker "linux" {
+  host = "unix:///var/run/docker.sock"
+}
+
+// Define a relabeling rule to create a service name from the container name.
+discovery.relabel "logs_integrations_docker" {
+      targets = []
+  
+      rule {
+          source_labels = ["__meta_docker_container_name"]
+          regex = "/(.*)"
+          target_label = "container_name"
+      }
+
+     rule {
+        target_label = "instance"
+        replacement  = constants.hostname
+    }
+
+  }
+
+
+// Configure a loki.source.docker component to collect logs from Docker containers.
+loki.source.docker "default" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.docker.linux.targets
+  relabel_rules = discovery.relabel.logs_integrations_docker.rules
+  forward_to = [loki.process.docker_logs.receiver]
+}
+
+// Process and filter Docker logs before sending to Loki.
+// Example: Drop logs from infrastructure containers.
+// Modify the regex pattern to match container names you want to exclude.
+loki.process "docker_logs" {
+  forward_to = [loki.write.local.receiver]
+
+  stage.drop {
+    source     = "container_name"
+    expression = "(alloy|grafana|loki)"
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = env("LOKI_URL")
+  }
+}
