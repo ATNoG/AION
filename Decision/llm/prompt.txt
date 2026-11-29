@@ -1,0 +1,12 @@
+ML RESULT:
+{data}
+
+AVAILABLE DECISIONS (use the IDs exactly as written):
+{decisions}
+{previous_decisions}
+Pick the best-fitting decision(s):
+- Read the ML result and compare it to each decision's description; choose the one whose description matches what the data shows.
+- If the data shows nothing abnormal, return do_nothing.
+- Don't repeat an action needlessly — the data you see is not the direct result of your previous decision.
+
+Put the chosen id(s) in "decisions", a ONE-sentence "reasoning" grounded in the data, and any runner-up in "alternatives".
