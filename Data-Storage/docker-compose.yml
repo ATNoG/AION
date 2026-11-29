@@ -1,0 +1,88 @@
+services:
+  #---- Databases
+  influxdb:
+    image: influxdb:2.7-alpine
+    container_name: influxdb
+    ports:
+      - "${INFLUX_PORT}:${INFLUX_PORT}"
+    environment:
+      - DOCKER_INFLUXDB_INIT_MODE=${INFLUX_INIT_MODE}
+      - DOCKER_INFLUXDB_INIT_USERNAME=${INFLUX_ADMIN_USER}
+      - DOCKER_INFLUXDB_INIT_PASSWORD=${INFLUX_ADMIN_PASSWORD}
+      - DOCKER_INFLUXDB_INIT_ORG=${INFLUX_ORG}
+      - DOCKER_INFLUXDB_INIT_BUCKET=${INFLUX_BUCKET}
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${INFLUX_TOKEN}
+      - DOCKER_INFLUXDB_INIT_RETENTION=${INFLUX_RETENTION:-172800s}
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+      - influxdb_config:/etc/influxdb2
+    networks:
+      - nwdaf-network
+    restart: unless-stopped
+
+  clickhouse:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.clickhouse
+    container_name: clickhouse
+    ports:
+      - "${CLICKHOUSE_HTTP_PORT}:${CLICKHOUSE_HTTP_PORT}"
+      - "${CLICKHOUSE_TCP_PORT}:${CLICKHOUSE_TCP_PORT}"
+    environment:
+      - CLICKHOUSE_DB=${CLICKHOUSE_DB}
+      - CLICKHOUSE_USER=${CLICKHOUSE_USER}
+      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD}
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - clickhouse_logs:/var/log/clickhouse-server
+    networks:
+      - nwdaf-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  data-storage:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    environment:
+      - INFLUX_URL=${INFLUX_URL:-http://influxdb:8086}
+      - INFLUX_TOKEN=${INFLUX_TOKEN}
+      - INFLUX_ORG=${INFLUX_ORG}
+      - INFLUX_BUCKET=${INFLUX_BUCKET}
+      - CLICKHOUSE_HOST=${CLICKHOUSE_HOST:-clickhouse}
+      - CLICKHOUSE_PORT=${CLICKHOUSE_HTTP_PORT}
+      - CLICKHOUSE_USER=${CLICKHOUSE_USER}
+      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD}
+      - KAFKA_HOST=${KAFKA_HOST:-kafka}
+      - KAFKA_PORT=9092
+      - POLICY_SERVICE_URL=${POLICY_SERVICE_URL}
+      - POLICY_COMPONENT_ID=data-storage
+      - POLICY_ENABLED=${POLICY_ENABLED}
+      - POLICY_FAILOPEN=${POLICY_FAILOPEN}
+      - POLICY_ROLENAME=storage
+      - ENCRYPTION_ENABLED=${ENCRYPTION_ENABLED:-false}
+      - DEV_MODE=${DEV_MODE:-false}
+      - KEYCLOAK_URL=${KEYCLOAK_URL:-http://keycloak:8080/auth}
+      - KEYCLOAK_REALM=${KEYCLOAK_REALM:-aion}
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      influxdb:
+        condition: service_started
+    networks:
+      - nwdaf-network
+    restart: unless-stopped
+
+volumes:
+  influxdb_data:
+  influxdb_config:
+  clickhouse_data:
+  clickhouse_logs:
+
+networks:
+  nwdaf-network:
+    name: nwdaf-network
