@@ -18,25 +18,25 @@ services:
 
   data-storage:
     depends_on:
-      nats-1:
+      nats:
         condition: service_healthy
 
   data-ingestion:
     depends_on:
-      nats-1:
+      nats:
         condition: service_healthy
 
   processor1:
     depends_on:
-      nats-1:
+      nats:
         condition: service_healthy
 
   mlservice:
     depends_on:
-      nats-1:
+      nats:
         condition: service_healthy
 
   decision:
     depends_on:
-      nats-1:
+      nats:
         condition: service_healthy
