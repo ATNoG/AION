@@ -4,13 +4,13 @@
 
 ## Overview
 
-General communication infrastructure components for the NWDAF (Network Data Analytics Function) system. Provides Kafka abstraction layer and reverse proxy configuration for inter-service communication within the "Intelligence in Action" platform.
+General communication infrastructure components for the NWDAF (Network Data Analytics Function) system. Provides the shared NATS JetStream consumer package and reverse proxy configuration for inter-service communication within the "Intelligence in Action" platform.
 
 ## Technologies
 
-- **Apache Kafka** 4.1.1 - Distributed event streaming
+- **NATS JetStream** 2.14 - Persistent messaging between services
 - **Python** - Core application language
-- **Confluent Kafka** 2.12.2 - Python Kafka client library
+- **nats-py** 2.11 - Python NATS client
 - **AsyncIO** - Python async/await framework for non-blocking operations
 - **Nginx** - Alpine-based reverse proxy server
 - **Docker** - Containerization
@@ -18,26 +18,15 @@ General communication infrastructure components for the NWDAF (Network Data Anal
 
 ## Components
 
-### 1. Kafka Module (`/kafka`)
+### 1. Broker Module (`/broker`, package `aion-broker`)
 
-**PyKafBridge** - Python abstraction layer providing simplified Kafka producer/consumer functionality
+`subscribe(js, subject, durable, handler)`: the consumer loop every service shares.
 
-**Features**:
-- Async-first design using Python asyncio
-- Dynamic topic subscription and pattern-based topic discovery
-- Message transformation through topic binding functions
-- Offset tracking and partition assignment management
-- Graceful consumer/producer lifecycle management
-- Built-in error handling and logging
-- Multiple consumer groups support for independent message consumption
-
-**Message Structure**:
-| Field | Type | Description |
-|-------|------|-------------|
-| `topic` | `string` | The topic it belongs to |
-| `offset` | `int` | Message order identifier within partition |
-| `content` | `string` | The actual message |
-| `timestamp` | `int` | Message timestamp |
+- Replicas passing the same `durable` split the messages (each message handled once).
+- Handler gets the raw message body (`bytes`); it may be sync or async.
+- Handler returns → ack. Handler raises → redelivered after `retry_delay`; dropped after `max_deliver` attempts (poison messages can't loop).
+- Publishing needs no helper: `await js.publish(subject, data)`.
+- Streams are not created here: they are provisioned by `nats-init` from `Infra/nats/streams/*.json`.
 
 ### 2. Nginx Module (`/nginx`)
 
@@ -60,68 +49,54 @@ General communication infrastructure components for the NWDAF (Network Data Anal
 
 ## Usage
 
-### Kafka
+### Broker
 
-1. Run Kafka container:
-   ```bash
-   docker run -p 9092:9092 apache/kafka:4.1.1
+1. Depend on it from a service `pyproject.toml` (editable, so IDEs resolve it):
+   ```toml
+   [project]
+   dependencies = ["aion-broker"]
+
+   [tool.uv.sources]
+   aion-broker = { path = "../packages/broker", editable = true }
+   ```
+   Docker builds get it through an extra build context:
+   ```yaml
+   build:
+     context: .
+     additional_contexts:
+       broker: ../packages/broker
+   ```
+   ```dockerfile
+   COPY --from=broker . /packages/broker
    ```
 
-2. Topic management:
-   ```bash
-   topic.sh CONTAINER TOPIC -c  # Create topic
-   topic.sh CONTAINER TOPIC -l  # Describe topic
-   topic.sh CONTAINER TOPIC -r  # Remove topic
-   ```
-
-3. Import and use PyKafBridge:
+2. Consume:
    ```python
-   from kmw import PyKafBridge
+   import nats
+   from aion_broker import subscribe
 
-   # Instantiate with desired topics
-   bridge = PyKafBridge(topics=["my-topic"])
-
-   # Start consumer (blocking until ready)
-   bridge.start_consumer()
-
-   # Produce messages
-   bridge.produce(topic="my-topic", message="data")
-
-   # Consume messages
-   messages = bridge.get_topic("my-topic")
-
-   # Close gracefully
-   bridge.close()
-   ```
-
-4. Topic binding for message transformation:
-   ```python
-   def transform(x: dict):
-       # Transform message content
-       return x
-
-   bridge.bind_topic("my-topic", transform)
+   nc = await nats.connect("nats://nats:4222")
+   js = nc.jetstream()
+   asyncio.create_task(subscribe(js, "aion.raw", durable="my-service", handler=on_message))
    ```
 
 ## Testing
 
-Pytest suite covering:
-- Single consumer/producer scenarios
-- Multiple consumers with single producer
-- Message transformation via topic bindings
-- Multiple producers with single consumer
+Integration tests run against a real NATS server and are skipped when none is reachable:
 
 ```bash
-pytest tests/
+docker run -d --rm --name nats-test -p 4222:4222 nats:2.14.10-alpine -js
+cd packages/broker && uv run pytest
+docker stop nats-test
 ```
 
 ## Development Status
 
-- **Kafka component**: Core functionality complete, protocol standardization pending
+- **Broker component**: consumer loop done; services migrating from Kafka
 - **Nginx component**: Container ready, awaiting full pipeline implementation for inter-component communication
 
 ## TODO
 
-- Create protocol for communication between components via Kafka
+- Define message schemas for communication between components
 - Implement full reverse proxy pipeline
 - Complete Keycloak integration
