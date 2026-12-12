@@ -8,14 +8,21 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Dict, Set
 
+import nats
 import requests
-from auth_middleware import AuthMiddleware
-from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from utils.kmw import PyKafBridge
-
 from policy_client import PolicyClient
+from pydantic import BaseModel
+
+from auth_middleware import AuthMiddleware
 from registry import NfRegistry
 
 logging.basicConfig(level=logging.INFO)
@@ -23,9 +30,8 @@ logger = logging.getLogger(__name__)
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-KAFKA_HOST = os.getenv("KAFKA_HOST", "localhost")
-KAFKA_PORT = os.getenv("KAFKA_PORT", "9092")
-TOPIC = os.getenv("KAFKA_TOPIC", "network.data.ingested")
+NATS_URL = os.getenv("NATS_URL", "nats://localhost:4222")
+SUBJECT = "aion.raw"  # must match Infra/nats/streams/RAW.json
 
 POLICY_SERVICE_URL = os.getenv("POLICY_SERVICE_URL", "http://policy-service:8788")
 POLICY_COMPONENT_ID = os.getenv("POLICY_COMPONENT_ID", "ingestion-service")
@@ -37,9 +43,15 @@ PORT = int(os.getenv("PORT", "7000"))
 REGISTRY_DB = os.getenv("REGISTRY_DB", "registry.db")
 
 _KNOWN_TAG_FIELDS: list[str] = [
-    "snssai_sst", "snssai_sd", "dnn",
-    "ueIpv4Addr", "ueIpv6Addr", "appId",
-    "supi", "gpsi", "interGroupId",
+    "snssai_sst",
+    "snssai_sd",
+    "dnn",
+    "ueIpv4Addr",
+    "ueIpv6Addr",
+    "appId",
+    "supi",
+    "gpsi",
+    "interGroupId",
 ]
 
 # Metric field names discovered from incoming NEF data
@@ -52,16 +64,21 @@ def get_policy_columns() -> list[str]:
 
 POLICY_HEARTBEAT_INTERVAL = int(os.getenv("POLICY_HEARTBEAT_INTERVAL", "30"))
 
-policy_client = PolicyClient(
-    service_url=POLICY_SERVICE_URL,
-    component_id=POLICY_COMPONENT_ID,
-    fields=get_policy_columns,
-    enable_policy=True,
-    heartbeat_interval=POLICY_HEARTBEAT_INTERVAL,
-) if POLICY_ENABLED else None
+policy_client = (
+    PolicyClient(
+        service_url=POLICY_SERVICE_URL,
+        component_id=POLICY_COMPONENT_ID,
+        fields=get_policy_columns,
+        enable_policy=True,
+        heartbeat_interval=POLICY_HEARTBEAT_INTERVAL,
+    )
+    if POLICY_ENABLED
+    else None
+)
 
 nf_registry = NfRegistry(db_path=REGISTRY_DB)
-kafka_bridge = None
+nc = None  # NATS connection
+js = None  # JetStream context; None = broker unavailable
 
 # ── Parsers ───────────────────────────────────────────────────────────────────
 
@@ -88,6 +105,7 @@ def parse_datetime_to_unix(value: str) -> int | None:
 
 # ── NEF event normalizers ─────────────────────────────────────────────────────
 
+
 def _normalize_perf_data(info: dict, context_tags: dict) -> dict | None:
     tags = dict(context_tags)
 
@@ -106,9 +124,12 @@ def _normalize_perf_data(info: dict, context_tags: dict) -> dict | None:
     metrics: dict[str, Any] = {}
 
     for src, dst in [
-        ("thrputUl", "thrputUl_mbps"), ("thrputDl", "thrputDl_mbps"),
-        ("maxThrputUl", "maxThrputUl_mbps"), ("minThrputUl", "minThrputUl_mbps"),
-        ("maxThrputDl", "maxThrputDl_mbps"), ("minThrputDl", "minThrputDl_mbps"),
+        ("thrputUl", "thrputUl_mbps"),
+        ("thrputDl", "thrputDl_mbps"),
+        ("maxThrputUl", "maxThrputUl_mbps"),
+        ("minThrputUl", "minThrputUl_mbps"),
+        ("maxThrputDl", "maxThrputDl_mbps"),
+        ("minThrputDl", "minThrputDl_mbps"),
     ]:
         val = perf.get(src)
         if val is not None:
@@ -117,10 +138,14 @@ def _normalize_perf_data(info: dict, context_tags: dict) -> dict | None:
                 metrics[dst] = parsed
 
     for src, dst in [
-        ("pdb", "pdb_ms"), ("pdbDl", "pdbDl_ms"),
-        ("maxPdbUl", "maxPdbUl_ms"), ("maxPdbDl", "maxPdbDl_ms"),
-        ("plr", "plr_per_thousand"), ("plrDl", "plrDl_per_thousand"),
-        ("maxPlrUl", "maxPlrUl_per_thousand"), ("maxPlrDl", "maxPlrDl_per_thousand"),
+        ("pdb", "pdb_ms"),
+        ("pdbDl", "pdbDl_ms"),
+        ("maxPdbUl", "maxPdbUl_ms"),
+        ("maxPdbDl", "maxPdbDl_ms"),
+        ("plr", "plr_per_thousand"),
+        ("plrDl", "plrDl_per_thousand"),
+        ("maxPlrUl", "maxPlrUl_per_thousand"),
+        ("maxPlrDl", "maxPlrDl_per_thousand"),
     ]:
         val = perf.get(src)
         if val is not None:
@@ -151,13 +176,19 @@ def _normalize_ue_mobility(info: dict, context_tags: dict) -> dict | None:
     for traj in info.get("ueTrajs") or []:
         ts = parse_datetime_to_unix(traj["ts"]) if traj.get("ts") else None
         nr = (traj.get("location") or {}).get("nrLocation") or {}
-        trajectory.append({
-            "ts": ts,
-            "tac": (nr.get("tai") or {}).get("tac"),
-            "nrCellId": (nr.get("ncgi") or {}).get("nrCellId"),
-        })
+        trajectory.append(
+            {
+                "ts": ts,
+                "tac": (nr.get("tai") or {}).get("tac"),
+                "nrCellId": (nr.get("ncgi") or {}).get("nrCellId"),
+            }
+        )
 
-    timestamp = trajectory[0]["ts"] if trajectory and trajectory[0].get("ts") else int(time.time())
+    timestamp = (
+        trajectory[0]["ts"]
+        if trajectory and trajectory[0].get("ts")
+        else int(time.time())
+    )
 
     return {
         "timestamp": timestamp or int(time.time()),
@@ -181,12 +212,24 @@ def _normalize_ue_comm(info: dict, context_tags: dict) -> dict | None:
 
     comms = []
     for comm in info.get("comms") or []:
-        comms.append({
-            "startTime": parse_datetime_to_unix(comm["startTime"]) if comm.get("startTime") else None,
-            "endTime": parse_datetime_to_unix(comm["endTime"]) if comm.get("endTime") else None,
-        })
+        comms.append(
+            {
+                "startTime": (
+                    parse_datetime_to_unix(comm["startTime"])
+                    if comm.get("startTime")
+                    else None
+                ),
+                "endTime": (
+                    parse_datetime_to_unix(comm["endTime"])
+                    if comm.get("endTime")
+                    else None
+                ),
+            }
+        )
 
-    timestamp = comms[0]["endTime"] if comms and comms[0].get("endTime") else int(time.time())
+    timestamp = (
+        comms[0]["endTime"] if comms and comms[0].get("endTime") else int(time.time())
+    )
 
     metrics: dict[str, Any] = {}
     if info.get("ulVol") is not None:
@@ -205,12 +248,13 @@ def _normalize_ue_comm(info: dict, context_tags: dict) -> dict | None:
 
 
 _EVENT_NORMALIZERS: dict[str, tuple[str, Any]] = {
-    "PERF_DATA":    ("perfDataInfos",    _normalize_perf_data),
-    "UE_MOBILITY":  ("ueMobilityInfos",  _normalize_ue_mobility),
-    "UE_COMM":      ("ueCommInfos",      _normalize_ue_comm),
+    "PERF_DATA": ("perfDataInfos", _normalize_perf_data),
+    "UE_MOBILITY": ("ueMobilityInfos", _normalize_ue_mobility),
+    "UE_COMM": ("ueCommInfos", _normalize_ue_comm),
 }
 
 # ── WebSocket manager ─────────────────────────────────────────────────────────
+
 
 class ConnectionManager:
     def __init__(self):
@@ -251,10 +295,14 @@ manager = ConnectionManager()
 
 # ── App lifecycle ─────────────────────────────────────────────────────────────
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global kafka_bridge
-    kafka_bridge = PyKafBridge(TOPIC, hostname=KAFKA_HOST, port=KAFKA_PORT)
+    global nc, js
+
+    nc = await nats.connect(NATS_URL)
+    js = nc.jetstream()  # the RAW stream is provisioned by nats-init (Infra/nats/streams/RAW.json)
+
     if policy_client is not None:
         try:
             await policy_client.register_component(
@@ -272,9 +320,9 @@ async def lifespan(app: FastAPI):
     if policy_client is not None:
         await policy_client.stop_heartbeat()
     try:
-        await kafka_bridge.close()
+        await nc.drain()
     except Exception as e:
-        logger.warning(f"Error closing Kafka bridge: {e}")
+        logger.warning(f"Error closing NATS connection: {e}")
 
 
 app = FastAPI(lifespan=lifespan)
@@ -292,6 +340,7 @@ app.add_middleware(
 
 # ── Pydantic models ───────────────────────────────────────────────────────────
 
+
 class NefSubscriptionRequest(BaseModel):
     notifId: str
     nefUrl: str
@@ -299,7 +348,9 @@ class NefSubscriptionRequest(BaseModel):
     snssai: dict | None = None
     dnn: str | None = None
 
+
 # ── NEF endpoints ─────────────────────────────────────────────────────────────
+
 
 @app.post("/nef/subscriptions", status_code=201)
 async def create_nef_subscription(body: NefSubscriptionRequest):
@@ -331,7 +382,9 @@ async def create_nef_subscription(body: NefSubscriptionRequest):
         nef_sub_id=nef_sub_id,
         nef_url=body.nefUrl,
     )
-    logger.info(f"NEF subscription created: notifId={body.notifId} nefSubId={nef_sub_id}")
+    logger.info(
+        f"NEF subscription created: notifId={body.notifId} nefSubId={nef_sub_id}"
+    )
     return {"notifId": body.notifId, "nefSubscriptionId": nef_sub_id}
 
 
@@ -413,20 +466,24 @@ async def nef_notify(request: Request):
                 allowed_fields={},
                 auto_create_attributes=True,
             )
-            logger.info(f"Re-registered with Policy Service ({len(_discovered_fields)} metric fields discovered)")
+            logger.info(
+                f"Re-registered with Policy Service ({len(_discovered_fields)} metric fields discovered)"
+            )
         except Exception as e:
             logger.warning(f"Failed to update Policy registration: {e}")
 
     if policy_client is not None:
-        results = await asyncio.gather(*(
-            policy_client.process_data(
-                source_id=POLICY_COMPONENT_ID,
-                sink_id="kafka",
-                data={**rec.get("tags", {}), **rec.get("metrics", {})},
-                action="write",
+        results = await asyncio.gather(
+            *(
+                policy_client.process_data(
+                    source_id=POLICY_COMPONENT_ID,
+                    sink_id="nats",
+                    data={**rec.get("tags", {}), **rec.get("metrics", {})},
+                    action="write",
+                )
+                for rec in records
             )
-            for rec in records
-        ))
+        )
         allowed_records = []
         for rec, result in zip(records, results):
             if not result.allowed:
@@ -434,34 +491,43 @@ async def nef_notify(request: Request):
                 continue
             tag_keys = rec.get("tags", {}).keys()
             metric_keys = rec.get("metrics", {}).keys()
-            allowed_records.append({
-                **rec,
-                "tags": {k: result.data[k] for k in tag_keys if k in result.data},
-                "metrics": {k: result.data[k] for k in metric_keys if k in result.data},
-            })
+            allowed_records.append(
+                {
+                    **rec,
+                    "tags": {k: result.data[k] for k in tag_keys if k in result.data},
+                    "metrics": {
+                        k: result.data[k] for k in metric_keys if k in result.data
+                    },
+                }
+            )
     else:
         allowed_records = records
 
     if not allowed_records:
         return Response(status_code=204)
 
-    #logger.info(f"[NEF RECORDS]\n{json.dumps(allowed_records, indent=2)}")
+    # logger.info(f"[NEF RECORDS]\n{json.dumps(allowed_records, indent=2)}")
 
-    if kafka_bridge is not None:
-        message = json.dumps(allowed_records)
+    if js is not None:
         try:
-            ok = kafka_bridge.produce(TOPIC, message)
-        except Exception:
+            await js.publish(SUBJECT, json.dumps(allowed_records).encode())
+            ok = True
+        except Exception as e:
+            logger.error(f"NATS publish to {SUBJECT} failed: {e}")
             ok = False
 
         if ok:
-            logger.info(f"NEF: produced {len(allowed_records)} records (notifId={notif_id})")
+            logger.info(
+                f"NEF: produced {len(allowed_records)} records (notifId={notif_id})"
+            )
             for rec in allowed_records:
-                asyncio.create_task(manager.broadcast(notif_id, {"type": "data_ingested", "data": rec}))
+                asyncio.create_task(
+                    manager.broadcast(notif_id, {"type": "data_ingested", "data": rec})
+                )
         else:
             logger.error(f"NEF: failed to produce {len(allowed_records)} records")
     else:
-        logger.warning("NEF: Kafka bridge not available, skipping produce")
+        logger.warning("NEF: NATS not available, skipping produce")
 
     return Response(status_code=204)
 
