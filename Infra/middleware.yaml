@@ -30,5 +30,38 @@ services:
 
     restart: unless-stopped
 
+  # One-shot: create/update every stream in nats/streams/<NAME>.json, then exit.
+  # Services gate on this (service_completed_successfully), so streams always exist before they start.
+  # shortcut: compose-only provisioning, runs once per `up`, no drift correction.
+  # When the project moves to Kubernetes, delete this service and nats/streams/*.json
+  # and provision streams with NACK (https://github.com/nats-io/nack) Stream CRDs instead.
+  nats-init:
+    container_name: nats-init
+
+    image: natsio/nats-box:0.20.2
+
+    depends_on:
+      nats:
+        condition: service_healthy
+
+    volumes:
+      - ./nats/streams:/streams:ro
+
+    # add is idempotent for an identical config; a changed config fails add (err 10058) and is applied by edit
+    entrypoint:
+      - sh
+      - -c
+      - |
+        for f in /streams/*.json; do
+          n=$$(basename "$$f" .json)
+          nats -s nats://nats:4222 stream add --config "$$f" >/dev/null 2>&1 \
+            || nats -s nats://nats:4222 stream edit "$$n" --config "$$f" -f >/dev/null \
+            || { echo "failed to provision stream $$n"; exit 1; }
+          echo "stream $$n ready"
+        done
+
+    networks:
+      - nwdaf-network
+
 volumes:
   nats:
