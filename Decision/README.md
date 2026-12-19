@@ -1,6 +1,6 @@
 # pei-nwdaf-decision
 
-Consumes ML inference results from Kafka, queries an LLM to select network actions, and publishes decisions back to Kafka.
+Consumes ML inference results from NATS JetStream (`aion.ml.results`), queries an LLM to select network actions, and publishes decisions to `aion.decisions`.
 
 ## How it works
 
@@ -52,9 +52,9 @@ Decisions support `<<parameter>>` placeholders filled by the LLM from ML data:
 
 | Variable | Default | Description |
 |---|---|---|
-| `KAFKA_HOST` | `kafka` | Kafka broker host |
-| `KAFKA_PORT` | `9092` | Kafka broker port |
-| `KAFKA_DEBOUNCE_SECONDS` | `60` | Min time between decisions per subscription |
+| `NATS_URL` | `nats://nats:4222` | NATS server URL |
+| `NATS_ENABLED` | `true` | Run the ML-results → decision pipeline |
+| `DEBOUNCE_SECONDS` | `60` | Min time between decisions per subscription |
 | `LLM_URL` | — | Ollama API URL |
 | `LLM_API_KEY` | — | API key |
 | `LLM_MODEL` | — | Model name (e.g. `qwen2.5:14b`) |

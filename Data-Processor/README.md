@@ -1,14 +1,14 @@
 # pei-nwdaf-data-processor
 
-Consumes raw NEF records from Kafka, aggregates them into tumbling time windows, and publishes windowed stats to Kafka.
+Consumes raw NEF records from NATS JetStream, aggregates them into tumbling time windows, and publishes windowed stats to NATS JetStream.
 
 ## How it works
 
-1. Consumes records from `network.data.ingested`
+1. Consumes records from subject `aion.raw` (stream RAW) with durable consumer `data-processor`
 2. Groups records by `(snssai_sst, snssai_sd, dnn, event)` and accumulates them in time windows
 3. On each watermark tick, closes completed windows and computes `min`, `max`, `mean`, `std`, `count` per metric
 4. Applies policy transformations (filtering, hashing, redaction) if enabled
-5. Publishes completed windows to `network.data.processed`
+5. Publishes completed windows to subject `aion.processed` (stream PROCESSED)
 
 ## Running
 
@@ -36,8 +36,7 @@ docker compose up -d
 
 | Variable | Default | Description |
 |---|---|---|
-| `KAFKA_HOST` | `kafka` | Kafka broker host |
-| `KAFKA_PORT` | `9092` | Kafka broker port |
+| `NATS_URL` | `nats://nats:4222` | NATS server URL |
 | `WINDOW_DURATION` | `60` | Window size in seconds |
 | `SLIDE_INTERVAL` | `WINDOW_DURATION` | Watermark advance interval in seconds |
 | `ALLOWED_LATENESS` | `10` | Grace period before first tick in seconds |

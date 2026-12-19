@@ -1,16 +1,17 @@
 services:
   decision:
-    build: .
+    build:
+      context: .
+      additional_contexts:
+        broker: ../packages/broker
     container_name: decision-service
     restart: unless-stopped
     ports:
       - "${DECISION_PORT:-8000}:${DECISION_PORT:-8000}"
     environment:
-      - KAFKA_HOST=${KAFKA_HOST:-kafka}
-      - KAFKA_PORT=${KAFKA_PORT:-9092}
-      - KAFKA_INPUT_TOPIC=${KAFKA_INPUT_TOPIC:-network.ml.results}
-      - KAFKA_ENABLED=${KAFKA_ENABLED:-true}
-      - KAFKA_DEBOUNCE_SECONDS=${KAFKA_DEBOUNCE_SECONDS:-60}
+      - NATS_URL=${NATS_URL:-nats://nats:4222}
+      - NATS_ENABLED=${NATS_ENABLED:-true}
+      - DEBOUNCE_SECONDS=${DEBOUNCE_SECONDS:-60}
       - LLM_URL=${LLM_URL}
       - LLM_API_KEY=${LLM_API_KEY}
       - LLM_MODEL=${LLM_MODEL:-llama3.1:8b}

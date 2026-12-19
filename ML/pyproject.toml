@@ -16,7 +16,8 @@ dependencies = [
     "boto3>=1.35.0",
     "sqlalchemy>=2.0.0",
     "psycopg2-binary>=2.9.0",
-    "confluent-kafka>=2.13.2",
+    "nats-py==2.11.0",
+    "aion-broker",
     "aiohttp>=3.9.0",
     "cachetools>=5.3.0",
     "PyJWT[crypto]>=2.8.0",
@@ -46,6 +47,8 @@ override-dependencies = [
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
+# shared NATS consumer loop; Docker gets it via the `broker` build context
+aion-broker = { path = "../packages/broker", editable = true }
 
 [[tool.uv.index]]
 name = "pytorch-cpu"

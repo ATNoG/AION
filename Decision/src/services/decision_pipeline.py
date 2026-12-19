@@ -1,6 +1,6 @@
-"""Kafka-driven decision pipeline.
+"""NATS-driven decision pipeline.
 
-Consumes ML results from Kafka, loads available decisions from the runtime,
+Consumes ML results from NATS JetStream, loads available decisions from the runtime,
 expands templates, and asks the LLM to pick actions.
 """
 
@@ -37,12 +37,12 @@ class DecisionPipeline:
 
     def __init__(
         self,
-        bridge,
+        js,
         llm_client: LLMClient,
         runtime: DecisionRuntime,
         notification_service: NotificationService | None = None,
     ):
-        self.bridge = bridge
+        self.js = js  # JetStream context
         self.llm_client = llm_client
         self.runtime = runtime
         self.notification_service = notification_service
@@ -51,7 +51,7 @@ class DecisionPipeline:
         self._HISTORY_SIZE = int(os.getenv("DECISION_HISTORY_SIZE", 20))
 
     def _compress_data(self, data: dict) -> dict:
-        """Compress decision data for Kafka."""
+        """Compress decision data for publishing."""
         json_str = json.dumps(data)
         compressed = gzip.compress(json_str.encode("utf-8"))
         encoded = base64.b64encode(compressed).decode("utf-8")
@@ -71,8 +71,8 @@ class DecisionPipeline:
     async def _publish_decision(
         self, tags: dict, ml_result: dict, llm_response: dict, timestamp: str
     ) -> list[dict]:
-        """Publish decision results to Kafka. Returns decisions_data with risk levels."""
-        if not settings.KAFKA_ENABLED:
+        """Publish decision results to NATS. Returns decisions_data with risk levels."""
+        if not settings.NATS_ENABLED:
             return []
 
         chosen_decisions = llm_response.get("decisions", [])
@@ -125,46 +125,46 @@ class DecisionPipeline:
 
         key = _tags_key(tags)
         try:
-            success = self.bridge.produce(settings.KAFKA_OUTPUT_TOPIC, message_json)
-            if success:
-                logger.info("Published decision for %s: %s", key, chosen_decisions)
-            else:
-                logger.error("Failed to publish decision for %s", key)
+            await self.js.publish(settings.NATS_OUTPUT_SUBJECT, message_json.encode())
+            logger.info("Published decision for %s: %s", key, chosen_decisions)
         except Exception as e:
-            logger.exception("Error publishing decision to Kafka: %s", e)
+            logger.exception("Error publishing decision to NATS: %s", e)
 
         return decisions_data
 
-    def on_message(self, data: dict) -> dict:
-        """Kafka bind callback — schedules async processing."""
+    def on_message(self, data: bytes) -> None:
+        """NATS message handler — schedules async processing.
+
+        Returns right away, so the message is acked before the LLM runs (as with Kafka auto-commit);
+        a malformed message is logged and acked, never retried.
+        """
         try:
-            content = json.loads(data["content"])
-        except (KeyError, json.JSONDecodeError) as e:
+            content = json.loads(data)
+        except json.JSONDecodeError as e:
             logger.warning("Decision pipeline: bad message: %s", e)
-            return data
+            return
 
         tags = content.get("tags")
         if not tags:
             logger.debug("Decision pipeline: message missing 'tags', skipping")
-            return data
+            return
 
         results = content.get("results", [])
         if not results:
-            return data
+            return
 
         if self.notification_service:
             if not self.notification_service.subscription_runtime.get_matching(tags, tags.get("event")):
                 logger.debug("No subscribers for tags %s, skipping LLM", tags)
-                return data
+                return
 
         key = _tags_key(tags)
         now = time.monotonic()
-        if now - self._last_run.get(key, 0) < settings.KAFKA_DEBOUNCE_SECONDS:
-            return data
+        if now - self._last_run.get(key, 0) < settings.DEBOUNCE_SECONDS:
+            return
         self._last_run[key] = now
 
         asyncio.get_running_loop().create_task(self._process(key, tags, content))
-        return data
 
     async def _process(self, key: str, tags: dict, content: dict):
         """Send sanitized ML results to LLM with expanded decisions."""
@@ -280,39 +280,33 @@ def setup_anomaly_pipeline(
     runtime: DecisionRuntime,
     subscription_runtime: SubscriptionRuntime | None = None,
 ):
-    """Start the Kafka decision pipeline in a daemon thread."""
+    """Start the NATS decision pipeline in a daemon thread."""
     from threading import Thread
 
     def _worker():
         try:
             asyncio.run(_start_pipeline(runtime, subscription_runtime))
         except Exception as e:
-            logger.error("Kafka decision pipeline crashed: %s", e)
+            logger.error("NATS decision pipeline crashed: %s", e)
 
-    thread = Thread(target=_worker, daemon=True, name="kafka-decision-thread")
+    thread = Thread(target=_worker, daemon=True, name="nats-decision-thread")
     thread.start()
-    logger.info("Kafka decision pipeline thread started")
+    logger.info("NATS decision pipeline thread started")
 
 
 async def _start_pipeline(
     runtime: DecisionRuntime,
     subscription_runtime: SubscriptionRuntime | None = None,
 ):
-    from utils.kmw import PyKafBridge
+    import nats
+    from aion_broker import subscribe
 
-    bridge = PyKafBridge(
-        settings.KAFKA_INPUT_TOPIC,
-        hostname=settings.KAFKA_HOST,
-        port=settings.KAFKA_PORT,
-    )
+    nc = await nats.connect(settings.NATS_URL)
+    js = nc.jetstream()
 
     llm_client = LLMClient()
     notification_service = (
         NotificationService(subscription_runtime) if subscription_runtime else None
     )
-    pipeline = DecisionPipeline(bridge, llm_client, runtime, notification_service)
-    bridge.bind_topic(settings.KAFKA_INPUT_TOPIC, pipeline.on_message)
-    await bridge.start_consumer()
-
-    if bridge._consumer_task:
-        await bridge._consumer_task
+    pipeline = DecisionPipeline(js, llm_client, runtime, notification_service)
+    await subscribe(js, settings.NATS_INPUT_SUBJECT, settings.NATS_DURABLE, pipeline.on_message)

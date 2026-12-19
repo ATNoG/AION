@@ -7,17 +7,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unzip \
     build-essential \
     python3-dev \
-    librdkafka-dev \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Install dependencies using uv
-COPY pyproject.toml ./
-COPY uv.lock ./
-RUN uv sync --no-install-project
+# aion-broker path dependency (../packages/broker from /app); compose passes it as the `broker` context
+COPY --from=broker . /packages/broker
 
-COPY src/ ./src/
-COPY main.py .
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
 
 COPY . .
 

@@ -221,11 +221,11 @@ async def lifespan(app: FastAPI):
     subscription_runtime.load_from_db()
     app.state.subscription_runtime = subscription_runtime
 
-    if settings.KAFKA_ENABLED:
+    if settings.NATS_ENABLED:
         from src.services.decision_pipeline import setup_anomaly_pipeline
 
         setup_anomaly_pipeline(runtime, subscription_runtime)
-        logger.info("Kafka anomaly pipeline started")
+        logger.info("NATS anomaly pipeline started")
 
     logger.info("Runtime initialized successfully.")
 

@@ -1,0 +1,9 @@
+{
+  "name": "PROCESSED",
+  "subjects": ["aion.processed"],
+  "retention": "limits",
+  "storage": "file",
+  "num_replicas": 1,
+  "discard": "old",
+  "max_age": 86400000000000
+}

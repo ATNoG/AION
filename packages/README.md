@@ -92,7 +92,7 @@ docker stop nats-test
 
 ## Development Status
 
-- **Broker component**: consumer loop done; services migrating from Kafka
+- **Broker component**: done; used by Data-Processor, ML, Decision and Data-Storage
 - **Nginx component**: Container ready, awaiting full pipeline implementation for inter-component communication
 
 ## TODO
