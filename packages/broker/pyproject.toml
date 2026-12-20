@@ -1,0 +1,15 @@
+[project]
+name = "aion-broker"
+version = "0.1.0"
+description = "Shared NATS JetStream consumer loop for AION services"
+requires-python = ">=3.11"
+# range, not a pin: services pin the exact nats-py version themselves
+dependencies = ["nats-py>=2.11,<3"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+# hatchling: its editable install is a plain-path .pth, which Pyright/IDEs can follow
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

@@ -8,13 +8,12 @@ from fastapi import FastAPI
 from src.auth_middleware import AuthMiddleware
 from src.routers.v1 import v1_router
 from src.services.databases import ClickHouse, Influx
-from src.sink import KafkaSinkManager
+from src.sink import NatsSinkManager
 
 from policy_client import PolicyClient, SyncPolicyClient
 
-KAFKA_HOST = os.getenv("KAFKA_HOST", "localhost")
-KAFKA_PORT = os.getenv("KAFKA_PORT", "9092")
-KAFKA_TOPICS = ["network.data.ingested", "network.data.processed", "network.decisions"]
+NATS_URL = os.getenv("NATS_URL", "nats://nats:4222")
+NATS_DURABLE = os.getenv("NATS_DURABLE", "data-storage")
 
 POLICY_SERVICE_URL = os.getenv("POLICY_SERVICE_URL", "http://policy-service:8000")
 POLICY_COMPONENT_ID = os.getenv("POLICY_COMPONENT_ID", "data-storage")
@@ -61,7 +60,7 @@ _async_client = PolicyClient(
     fail_open=POLICY_FAILOPEN,
     heartbeat_interval=30,
 )
-# Create sync client for use in KafkaSinkManager (runs in thread with no event loop)
+# Create sync client for use in NatsSinkManager (runs in thread with no event loop)
 policy_client = SyncPolicyClient(_async_client)
 
 @asynccontextmanager
@@ -114,23 +113,22 @@ async def lifespan(app: FastAPI):
             print(f"Warning: Failed to register with Policy Service: {e}")
             traceback.print_exc()
 
-    sink_manager = KafkaSinkManager(KAFKA_HOST, KAFKA_PORT, policy_client)
+    sink_manager = NatsSinkManager(NATS_URL, durable=NATS_DURABLE, policy_client=policy_client)
 
-    def kafka_worker():
-        """
-        Kafka runs in its own thread with its own event loop.
-        This prevents rdkafka from blocking FastAPI startup.
-        """
+    def nats_worker():
+        # NATS runs in its own thread with its own event loop so the initial
+        # connect (which retries forever) does not block FastAPI startup, and
+        # synchronous sink writes don't stall HTTP request handling.
         try:
-            asyncio.run(sink_manager.start(*KAFKA_TOPICS))
-            print("Kafka consumer started successfully")
+            asyncio.run(sink_manager.start())
+            print("NATS sink started successfully")
         except Exception as e:
-            print(f"Kafka worker crashed: {e}")
+            print(f"NATS sink worker crashed: {e}")
 
-    kafka_thread = Thread(target=kafka_worker, daemon=True, name="kafka-sink-thread")
-    kafka_thread.start()
+    nats_thread = Thread(target=nats_worker, daemon=True, name="nats-sink-thread")
+    nats_thread.start()
 
-    print(f"API started (Kafka connecting in background to {KAFKA_HOST}:{KAFKA_PORT})")
+    print(f"API started (NATS connecting in background to {NATS_URL})")
 
     yield
 
@@ -140,7 +138,7 @@ async def lifespan(app: FastAPI):
     try:
         await sink_manager.stop()
     except Exception as e:
-        print(f"Warning: Error stopping Kafka sink: {e}")
+        print(f"Warning: Error stopping NATS sink: {e}")
 
     ClickHouse.service.client.close()
 

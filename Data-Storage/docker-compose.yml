@@ -48,6 +48,8 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile
+      additional_contexts:
+        broker: ../packages/broker
     environment:
       - INFLUX_URL=${INFLUX_URL:-http://influxdb:8086}
       - INFLUX_TOKEN=${INFLUX_TOKEN}
@@ -57,8 +59,8 @@ services:
       - CLICKHOUSE_PORT=${CLICKHOUSE_HTTP_PORT}
       - CLICKHOUSE_USER=${CLICKHOUSE_USER}
       - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD}
-      - KAFKA_HOST=${KAFKA_HOST:-kafka}
-      - KAFKA_PORT=9092
+      - NATS_URL=${NATS_URL:-nats://nats:4222}
+      - NATS_DURABLE=${NATS_DURABLE:-data-storage}
       - POLICY_SERVICE_URL=${POLICY_SERVICE_URL}
       - POLICY_COMPONENT_ID=data-storage
       - POLICY_ENABLED=${POLICY_ENABLED}

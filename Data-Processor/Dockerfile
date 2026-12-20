@@ -4,11 +4,12 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     python3-dev \
-    librdkafka-dev \
     ca-certificates \
     git \
     && rm -rf /var/lib/apt/lists/*
 
+# aion-broker path dependency (../packages/broker from /app); compose passes it as the `broker` context
+COPY --from=broker . /packages/broker
 
 # Copy dependency files
 COPY requirements.txt ./

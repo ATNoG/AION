@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import gzip
 import json
@@ -5,10 +6,11 @@ import logging
 import os
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
-from utils.kmw import PyKafBridge
+import nats
+from aion_broker import subscribe
 
 from src.sinks.clickhouse_sink import ClickHouseSink
 from src.sinks.influx_sink import InfluxSink
@@ -19,18 +21,20 @@ logger = logging.getLogger(__name__)
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "100"))
 BATCH_TIMEOUT = float(os.getenv("BATCH_TIMEOUT", "1.0"))
 
+SUBJECTS = ["aion.raw", "aion.processed", "aion.decisions"]
 
-class KafkaSinkManager:
-    def __init__(self, kafka_host: str, kafka_port: str, policy_client=None):
-        self.kafka_host = kafka_host
-        self.kafka_port = kafka_port
+
+class NatsSinkManager:
+    def __init__(self, nats_url: str, durable: str = "data-storage", policy_client=None):
+        self.nats_url = nats_url
+        self.durable = durable
         self.policy_client = policy_client
 
         self.influx_sink = InfluxSink(logger)
         self.clickhouse_sink = ClickHouseSink(logger)
 
-        self.bridge: Optional[PyKafBridge] = None
-        self._running = False
+        self._nc: Optional[nats.aio.client.Client] = None
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
 
         self._influx_buffer: list[dict] = []
         self._ch_buffer: list[dict] = []
@@ -103,19 +107,17 @@ class KafkaSinkManager:
         except Exception as e:
             logger.warning(f"Failed to re-register with Policy Service: {e}")
 
-    def route_message(self, data: dict) -> dict:
-        topic: str = data["topic"]
-        message_str: str = data["content"]
-
+    def _on_message(self, subject: str, raw: bytes) -> None:
+        """Route a raw NATS message to the right sink. Returns normally → ack."""
         try:
-            message = json.loads(message_str)
+            message = json.loads(raw)
         except json.JSONDecodeError as e:
-            logger.error(f"Failed to parse message: {e}")
-            return data
+            logger.error(f"Failed to parse message on {subject}: {e}")
+            return  # ack bad messages (matches Kafka auto-commit behaviour)
 
-        # Policy is applied upstream by Ingestion/Processor before data reaches Kafka.
+        # Policy is applied upstream by Ingestion/Processor before data reaches NATS.
         # Data-Storage writes received data as-is to the appropriate database.
-        if topic == "network.data.ingested":
+        if subject == "aion.raw":
             # Raw data -> InfluxDB
             records = message if isinstance(message, list) else [message]
             prev = len(self._influx_fields)
@@ -124,55 +126,54 @@ class KafkaSinkManager:
                 self._influx_fields.update(record.get("metrics", {}).keys())
                 with self._buffer_lock:
                     self._influx_buffer.append(record)
+            # Ack happens after buffer append (before flush) — same semantics as
+            # Kafka auto-commit: a crash between ack and flush loses the buffer.
             self._maybe_flush()
             if self.policy_client and len(self._influx_fields) > prev:
                 self._reregister()
-        elif topic == "network.data.processed":
+
+        elif subject == "aion.processed":
             # Buffer + batch-insert. ClickHouse hates 1-row inserts (one part per
             # insert -> merge storm). Batching keeps part count + CPU sane.
             records = message if isinstance(message, list) else [message]
-
             prev = len(self._clickhouse_fields)
             for record in records:
                 self._clickhouse_fields.update(record.get("tags", {}).keys())
                 self._clickhouse_fields.update(record.get("metrics", {}).keys())
-
             with self._buffer_lock:
                 self._ch_buffer.extend(records)
             self._maybe_flush()
-
             if self.policy_client and len(self._clickhouse_fields) > prev:
                 self._reregister()
-        elif topic == "network.decisions":
+
+        elif subject == "aion.decisions":
             try:
                 # Message format: {"compression": "gzip", "data": "base64..."}
                 compression_method = message.get("compression")
                 compressed_data = message.get("data")
 
                 if not compression_method or not compressed_data:
-                    logger.error(f"Invalid decision message format: {message.keys()}")
-                    return data
+                    logger.error(f"Invalid decision message format: {list(message.keys())}")
+                    return
 
-                # Decompress to extract cell_id and timestamp
                 decoded = base64.b64decode(compressed_data)
                 if compression_method == "gzip":
                     decompressed = gzip.decompress(decoded).decode("utf-8")
                 else:
                     logger.error(f"Unsupported compression method: {compression_method}")
-                    return data
+                    return
 
                 decision_data = json.loads(decompressed)
                 cell_id = decision_data.get("cell_id")
                 timestamp_str = decision_data.get("timestamp")
 
                 if not cell_id or not timestamp_str:
-                    logger.error(f"Missing cell_id or timestamp in decision: {decision_data.keys()}")
-                    return data
+                    logger.error(f"Missing cell_id or timestamp in decision: {list(decision_data.keys())}")
+                    return
 
-                # Parse ISO timestamp to datetime
                 timestamp = datetime.fromisoformat(timestamp_str.replace("Z", "+00:00"))
 
-                # Write to ClickHouse (stores compressed data)
+                # Decision is written synchronously; ack comes after write.
                 from src.services.databases import ClickHouse
                 ClickHouse.get_service().write_decision(
                     cell_id=cell_id,
@@ -185,38 +186,29 @@ class KafkaSinkManager:
             except Exception as e:
                 logger.error(f"Failed to process decision message: {e}")
         else:
-            logger.warning(f"Unknown topic: {topic}")
+            logger.warning(f"Unknown subject: {subject}")
 
-        # Return the data for the callback chain
-        return data
+    async def start(self):
+        self._loop = asyncio.get_event_loop()
+        self._nc = await nats.connect(self.nats_url)
+        js = self._nc.jetstream()
 
-    async def start(self, *topics):
-        # Fixed, shared consumer group so multiple data-storage replicas join the
-        # SAME group and Kafka splits partitions among them (one message consumed
-        # once). Without it PyKafBridge picks a random group per process, so every
-        # replica consumes ALL partitions -> duplicate ClickHouse writes + no scaling.
-        self.bridge = PyKafBridge(
-            *topics,
-            hostname=self.kafka_host,
-            port=self.kafka_port,
-            group_id=os.getenv("KAFKA_GROUP_ID", "data-storage"),
-        )
+        logger.info(f"NATS connected to {self.nats_url}, subscribing to {SUBJECTS} as '{self.durable}'")
 
-        logger.info(f"Starting Kafka Sink Manager for topics: {topics}")
-
-        self.bridge.add_n_topics(topics, bind=self.route_message)
-
-        await self.bridge.start_consumer()
-
-        # Keep the event loop alive - wait for the consumer task to complete
-        # This prevents asyncio.run() from exiting and cancelling the consumer task
-        if self.bridge._consumer_task:
-            await self.bridge._consumer_task
+        # One subscribe task per subject; closures capture the subject name so the
+        # single _on_message dispatcher can route without changing the shared package.
+        await asyncio.gather(*(
+            subscribe(js, subj, self.durable, lambda raw, s=subj: self._on_message(s, raw))
+            for subj in SUBJECTS
+        ))
 
     async def stop(self):
+        # Drain from whatever loop calls stop() (FastAPI's) using the worker's loop.
+        if self._nc is not None and self._loop is not None:
+            try:
+                asyncio.run_coroutine_threadsafe(self._nc.drain(), self._loop).result(timeout=5)
+                logger.info("NATS connection drained")
+            except Exception as e:
+                logger.warning(f"NATS drain error: {e}")
         self._flush_all()
-        if self.bridge is not None:
-            await self.bridge.close()
-            logger.info("Kafka Sink Manager stopped")
-        else:
-            logger.info("Kafka Sink Manager was not running")
+        logger.info("NATS Sink Manager stopped")

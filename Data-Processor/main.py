@@ -4,7 +4,8 @@ import os
 import logging
 import time
 
-from confluent_kafka import Consumer, Producer, KafkaError
+import nats
+from aion_broker import subscribe
 from src.time_window_manager import TimeWindowManager
 from src.empty_window_strategy import SkipStrategy, ZeroFillStrategy
 
@@ -13,10 +14,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-KAFKA_HOST = os.getenv("KAFKA_HOST", "localhost")
-KAFKA_PORT = os.getenv("KAFKA_PORT", "9092")
-INPUT_TOPIC = "network.data.ingested"
-OUTPUT_TOPIC = "network.data.processed"
+NATS_URL = os.getenv("NATS_URL", "nats://nats:4222")
+INPUT_SUBJECT = "aion.raw"    # must match Infra/nats/streams/RAW.json
+OUTPUT_SUBJECT = "aion.processed"  # must match Infra/nats/streams/PROCESSED.json
 
 POLICY_SERVICE_URL = os.getenv("POLICY_SERVICE_URL", "http://policy-service:8788")
 POLICY_COMPONENT_ID = os.getenv("POLICY_COMPONENT_ID", "data-processor")
@@ -59,7 +59,7 @@ policy_enabled        : {POLICY_ENABLED}
 ----------------------------------------------
 """)
 
-kafka_producer: Producer | None = None
+js: nats.js.JetStreamContext | None = None
 _window_queue: asyncio.Queue = asyncio.Queue()
 
 
@@ -75,7 +75,6 @@ def on_window_complete(data: dict):
 
 
 async def policy_produce_task(policy_client) -> None:
-    loop = asyncio.get_running_loop()
     while True:
         data = await _window_queue.get()
         try:
@@ -97,16 +96,10 @@ async def policy_produce_task(policy_client) -> None:
                     "metrics": {k: result.data[k] for k in metric_keys if k in result.data},
                 }
 
-            if kafka_producer:
-                await loop.run_in_executor(
-                    None,
-                    lambda d=data: (
-                        kafka_producer.produce(OUTPUT_TOPIC, json.dumps(d, default=str).encode("utf-8")),
-                        kafka_producer.poll(0),
-                    ),
-                )
+            if js:
+                await js.publish(OUTPUT_SUBJECT, json.dumps(data, default=str).encode("utf-8"))
             else:
-                logger.warning("Kafka producer not initialized")
+                logger.warning("NATS JetStream not initialized")
         except Exception as e:
             logger.error(f"Failed to produce window: {e}")
         finally:
@@ -135,43 +128,34 @@ async def watermark_task(window_manager: TimeWindowManager) -> None:
         await asyncio.sleep(max(0, SLIDE_INTERVAL - (end - start)))
 
 
-async def consume_messages(window_manager: TimeWindowManager) -> None:
-    loop = asyncio.get_running_loop()
-    consumer = Consumer({
-        "bootstrap.servers": f"{KAFKA_HOST}:{KAFKA_PORT}",
-        "group.id": "data-processor",
-        "auto.offset.reset": "latest",
-    })
-    consumer.subscribe([INPUT_TOPIC])
-    logger.info(f"Subscribed to '{INPUT_TOPIC}'")
+def make_handler(window_manager: TimeWindowManager):
+    """NATS handler for RAW messages (a JSON list of records, or a single record).
 
-    try:
-        while True:
-            msg = await loop.run_in_executor(None, consumer.poll, 1.0)
-            if msg is None:
-                continue
-            if msg.error():
-                if msg.error().code() == KafkaError._PARTITION_EOF:
-                    continue
-                logger.error(f"Kafka error: {msg.error()}")
-                continue
-            try:
-                payload = json.loads(msg.value().decode("utf-8"))
-                records = payload if isinstance(payload, list) else [payload]
-                for record in records:
-                    window_manager.ingest(record)
-            except Exception as e:
-                logger.error(f"Error processing message: {e}")
-    except asyncio.CancelledError:
-        pass
-    finally:
-        consumer.close()
+    Never raises, so every message is acked once handled, as with Kafka auto-commit:
+    ingestion is in-memory, so a retry can't fix a failure, and redelivering a batch
+    that failed halfway would ingest its earlier records twice (duplicate samples).
+    """
+    def handle(data: bytes) -> None:
+        try:
+            payload = json.loads(data)
+            records = payload if isinstance(payload, list) else [payload]
+            for record in records:
+                window_manager.ingest(record)
+        except Exception as e:
+            logger.error(f"Error processing message: {e}")
+
+    return handle
+
+
+async def consume_messages(window_manager: TimeWindowManager) -> None:
+    await subscribe(js, INPUT_SUBJECT, "data-processor", make_handler(window_manager))
 
 
 async def main():
-    global kafka_producer
+    global js
     tasks = []
     policy_client = None
+    nc = None
 
     try:
         if POLICY_ENABLED:
@@ -194,7 +178,9 @@ async def main():
                 logger.warning(f"Failed to register with Policy Service: {e}")
                 policy_client = None
 
-        kafka_producer = Producer({"bootstrap.servers": f"{KAFKA_HOST}:{KAFKA_PORT}"})
+        nc = await nats.connect(NATS_URL)
+        js = nc.jetstream()
+        logger.info(f"Connected to NATS at {NATS_URL}")
 
         window_manager = TimeWindowManager(
             window_size=WINDOW_DURATION,
@@ -229,8 +215,8 @@ async def main():
                 await policy_client.stop_heartbeat()
             except Exception:
                 pass
-        if kafka_producer is not None:
-            kafka_producer.flush()
+        if nc is not None:
+            await nc.drain()
 
 
 if __name__ == "__main__":

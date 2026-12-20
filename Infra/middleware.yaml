@@ -1,77 +1,67 @@
-x-kafka-common: &kafka-common
-  image: apache/kafka:4.1.1
-  environment: &kafka-env
-    CLUSTER_ID: ${KAFKA_CLUSTER_ID}
-    KAFKA_PROCESS_ROLES: broker,controller
-    KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
-    KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-    KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
-    KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
-    KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
-    KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
-    KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
-    KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-    KAFKA_NUM_PARTITIONS: 3
-    KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-  healthcheck:
-    test: ["CMD-SHELL", "nc -z localhost 9092 || exit 1"]
-    interval: 10s
-    timeout: 10s
-    retries: 20
-    start_period: 15s
-  networks:
-    - nwdaf-network
-  restart: unless-stopped
-
 services:
-  #---- Middleware
-  kafka-1:
-    <<: *kafka-common
-    container_name: kafka-1
+  nats:
+    container_name: nats
+
+    image: nats:2.14.10-alpine
+
+    command: ["-n", "nats", "-js", "-sd", "/data", "-m", "8222"]
+
     ports:
-      - "${KAFKA_PORT}:9092"
-    environment:
-      <<: *kafka-env
-      KAFKA_NODE_ID: 1
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-1:9092
-    volumes:
-      - kafka-1-data:/var/lib/kafka/data
+      - "4222:4222" # Client connections
+      - "8222:8222" # HTTP monitoring
 
-  kafka-2:
-    <<: *kafka-common
-    container_name: kafka-2
-    environment:
-      <<: *kafka-env
-      KAFKA_NODE_ID: 2
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-2:9092
-    volumes:
-      - kafka-2-data:/var/lib/kafka/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "-qO-",
+          "http://localhost:8222/healthz?js-enabled-only=true",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
 
-  kafka-3:
-    <<: *kafka-common
-    container_name: kafka-3
-    environment:
-      <<: *kafka-env
-      KAFKA_NODE_ID: 3
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-3:9092
-    volumes:
-      - kafka-3-data:/var/lib/kafka/data
+    networks:
+      - nwdaf-network
 
-  kafka-init-topics:
-    build: ./kafka
+    volumes:
+      - nats:/data
+
+    restart: unless-stopped
+
+  # One-shot: create/update every stream in nats/streams/<NAME>.json, then exit.
+  # Services gate on this (service_completed_successfully), so streams always exist before they start.
+  # shortcut: compose-only provisioning, runs once per `up`, no drift correction.
+  # When the project moves to Kubernetes, delete this service and nats/streams/*.json
+  # and provision streams with NACK (https://github.com/nats-io/nack) Stream CRDs instead.
+  nats-init:
+    container_name: nats-init
+
+    image: natsio/nats-box:0.20.2
+
     depends_on:
-      kafka-1:
+      nats:
         condition: service_healthy
-      kafka-2:
-        condition: service_healthy
-      kafka-3:
-        condition: service_healthy
-    environment:
-      - KAFKA_BOOTSTRAP_SERVER=kafka-1:9092,kafka-2:9092,kafka-3:9092
+
+    volumes:
+      - ./nats/streams:/streams:ro
+
+    # add is idempotent for an identical config; a changed config fails add (err 10058) and is applied by edit
+    entrypoint:
+      - sh
+      - -c
+      - |
+        for f in /streams/*.json; do
+          n=$$(basename "$$f" .json)
+          nats -s nats://nats:4222 stream add --config "$$f" >/dev/null 2>&1 \
+            || nats -s nats://nats:4222 stream edit "$$n" --config "$$f" -f >/dev/null \
+            || { echo "failed to provision stream $$n"; exit 1; }
+          echo "stream $$n ready"
+        done
+
     networks:
       - nwdaf-network
 
 volumes:
-  kafka-1-data:
-  kafka-2-data:
-  kafka-3-data:
+  nats:

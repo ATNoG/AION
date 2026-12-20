@@ -40,12 +40,13 @@ class Settings(BaseSettings):
     MONITORING_DEGRADATION_FACTOR: float = 1.5
     MAX_EVAL_CELLS: int = 10
 
-    KAFKA_HOST: str = "kafka"
-    KAFKA_PORT: str = "9092"
-    KAFKA_INPUT_TOPIC: str = "network.data.processed"
-    KAFKA_OUTPUT_TOPIC: str = "network.ml.results"
-    KAFKA_ENABLED: bool = True
-    KAFKA_DEBOUNCE_SECONDS: int = 30
+    NATS_URL: str = "nats://nats:4222"
+    # subjects must match Infra/nats/streams/{PROCESSED,ML_RESULTS}.json
+    NATS_INPUT_SUBJECT: str = "aion.processed"
+    NATS_OUTPUT_SUBJECT: str = "aion.ml.results"
+    NATS_DURABLE: str = "ml"  # shared by all replicas, so they split the messages
+    NATS_ENABLED: bool = True
+    DEBOUNCE_SECONDS: int = 30
 
     # Policy Service integration
     POLICY_SERVICE_URL: str = "http://policy-service:8788"

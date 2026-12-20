@@ -1,4 +1,4 @@
-"""Kafka-driven inference pipeline.
+"""NATS-driven inference pipeline.
 
 Subscribes to processed network data and runs anomaly detection + forecasting
 for every unique tag combination (snssai/dnn/event) that receives new data.
@@ -23,32 +23,40 @@ class InferencePipeline:
 
     def __init__(
         self,
-        bridge,
+        js,
         anomaly_detection_service: AnomalyDetectionService,
         inference_service: InferenceService,
     ):
-        self.bridge = bridge
+        self.js = js  # JetStream context
         self.anomaly_detection_service = anomaly_detection_service
         self.inference_service = inference_service
         self._last_run: dict[tuple, float] = {}
         self._semaphore = asyncio.Semaphore(self._MAX_CONCURRENT)
 
-    def on_message(self, data: dict) -> dict:
-        """Kafka bind callback — schedules async processing per tag combo."""
+    def on_message(self, data: bytes) -> None:
+        """NATS message handler — schedules async processing per tag combo.
+
+        Returns immediately so the message is acked before inference runs;
+        a malformed or tag-less message is logged and acked, never retried.
+        """
         try:
-            content = json.loads(data["content"])
-        except (KeyError, json.JSONDecodeError) as e:
+            content = json.loads(data)
+        except (ValueError, UnicodeDecodeError) as e:
             logger.warning("Inference pipeline: bad message: %s", e)
-            return data
+            return
+
+        if not isinstance(content, dict):
+            logger.warning("Inference pipeline: expected JSON object, got %s", type(content))
+            return
 
         tags = content.get("tags")
-        if not tags:
-            return data
+        if not isinstance(tags, dict) or not tags:
+            return
 
         tag_key = tuple(sorted(tags.items()))
         now = time.monotonic()
-        if now - self._last_run.get(tag_key, 0) < settings.KAFKA_DEBOUNCE_SECONDS:
-            return data
+        if now - self._last_run.get(tag_key, 0) < settings.DEBOUNCE_SECONDS:
+            return
         self._last_run[tag_key] = now
 
         loop = asyncio.get_running_loop()
@@ -60,7 +68,6 @@ class InferencePipeline:
                 else None
             )
         )
-        return data
 
     async def _process(self, tags: dict):
         async with self._semaphore:
@@ -120,7 +127,7 @@ class InferencePipeline:
                     )
 
             if results:
-                self._publish(tags, results)
+                await self._publish(tags, results)
 
     def _get_forecastable_fields(self, event_type: str) -> list[tuple[str, str]]:
         """Return (model_id, field_name) pairs designated best for event_type:field."""
@@ -142,40 +149,42 @@ class InferencePipeline:
             logger.warning("Failed to discover forecastable fields: %s", e)
         return result
 
-    def _publish(self, tags: dict, results: list[dict]):
+    async def _publish(self, tags: dict, results: list[dict]):
         tmp = {
             "tags": tags,
             "results": results,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
         msg = json.dumps(tmp)
-        self.bridge.produce(settings.KAFKA_OUTPUT_TOPIC, msg)
+        await self.js.publish(settings.NATS_OUTPUT_SUBJECT, msg.encode())
         logger.info(
             "Published %d result(s) for tags %s to %s",
             len(results),
             tags,
-            settings.KAFKA_OUTPUT_TOPIC,
+            settings.NATS_OUTPUT_SUBJECT,
         )
 
 
 def setup_inference_pipeline():
-    """Start the Kafka inference pipeline in a daemon thread."""
+    """Start the NATS inference pipeline in a daemon thread."""
     from threading import Thread
 
     def _worker():
         try:
             asyncio.run(_start_pipeline())
         except Exception as e:
-            logger.error("Kafka inference pipeline crashed: %s", e)
+            logger.error("NATS inference pipeline crashed: %s", e)
 
-    thread = Thread(target=_worker, daemon=True, name="kafka-inference-thread")
+    thread = Thread(target=_worker, daemon=True, name="nats-inference-thread")
     thread.start()
-    logger.info("Kafka inference pipeline thread started")
+    logger.info("NATS inference pipeline thread started")
 
 
 async def _start_pipeline():
+    import nats
+    from aion_broker import subscribe
+
     from mlflow.tracking import MlflowClient
-    from utils.kmw import PyKafBridge
 
     from src.db.database import SessionLocal
     from src.services.anomaly_config_service import AnomalyConfigService
@@ -183,11 +192,8 @@ async def _start_pipeline():
     from src.services.data_storage_client import DataStorageClient
     from src.services.mlflow_service import MLflowService
 
-    bridge = PyKafBridge(
-        settings.KAFKA_INPUT_TOPIC,
-        hostname=settings.KAFKA_HOST,
-        port=settings.KAFKA_PORT,
-    )
+    nc = await nats.connect(settings.NATS_URL)
+    js = nc.jetstream()
 
     db = SessionLocal()
     data_storage_client = DataStorageClient()
@@ -200,9 +206,5 @@ async def _start_pipeline():
     mlflow_service = MLflowService(MlflowClient(), ml_config_service)
     inference_service = InferenceService(mlflow_service, data_storage_client)
 
-    pipeline = InferencePipeline(bridge, anomaly_detection_service, inference_service)
-    bridge.bind_topic(settings.KAFKA_INPUT_TOPIC, pipeline.on_message)
-    await bridge.start_consumer()
-
-    if bridge._consumer_task:
-        await bridge._consumer_task
+    pipeline = InferencePipeline(js, anomaly_detection_service, inference_service)
+    await subscribe(js, settings.NATS_INPUT_SUBJECT, settings.NATS_DURABLE, pipeline.on_message)

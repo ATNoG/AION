@@ -18,25 +18,25 @@ services:
 
   data-storage:
     depends_on:
-      kafka-init-topics:
+      nats-init:
         condition: service_completed_successfully
 
   data-ingestion:
     depends_on:
-      kafka-init-topics:
+      nats-init:
         condition: service_completed_successfully
 
   processor1:
     depends_on:
-      kafka-init-topics:
+      nats-init:
         condition: service_completed_successfully
 
   mlservice:
     depends_on:
-      kafka-init-topics:
+      nats-init:
         condition: service_completed_successfully
 
   decision:
     depends_on:
-      kafka-init-topics:
+      nats-init:
         condition: service_completed_successfully

@@ -8,7 +8,7 @@ dependencies = [
     "fastapi==0.121.3",
     "python-dotenv==1.2.2",
     "uvicorn==0.34.0",
-    "confluent-kafka==2.12.2",
+    "nats-py==2.17.0",
     "websockets==14.1",
     "requests>=2.32",
     "PyJWT[crypto]>=2.8.0",
@@ -16,10 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = [
-    "pytest>=8.3.4",
-    "httpx==0.28.1",
-]
+dev = ["pytest>=8.3.4", "httpx==0.28.1"]
 
 [build-system]
 requires = ["hatchling"]
