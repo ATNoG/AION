@@ -2,7 +2,7 @@
 name = "pei-nwdaf-ml"
 version = "0.1.0"
 description = "NWDAF ML Service - Model instantiation, training and inference service"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 dependencies = [
     "torch==2.6.0+cpu",
     "fastapi>=0.124.0",
