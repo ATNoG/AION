@@ -2,11 +2,11 @@
 name = "pei-nwdaf-ml"
 version = "0.1.0"
 description = "NWDAF ML Service - Model instantiation, training and inference service"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 dependencies = [
     "torch==2.6.0+cpu",
     "fastapi>=0.124.0",
-    "numpy>=1.26.0,<2.0",
+    "numpy>=1.26.0",
     "pydantic>=2.12.5",
     "pydantic-settings>=2.8.0",
     "scikit-learn>=1.7.2",
@@ -22,9 +22,8 @@ dependencies = [
     "PyJWT[crypto]>=2.8.0",
     "policy-client-sdk @ git+https://github.com/ATNoG/pei-nwdaf-policy.git#subdirectory=client_sdk",
     "kubernetes>=35.0.0",
-    "alibi==0.9.4",
     "ray>=2.0.0",
-    "shap>=0.41.0,<=0.44.1",
+    "shap>=0.46.0",
     "tenseal>=0.3.14",
     "dlt-client @ git+https://github.com/ATNoG/pei-nwdaf-comms.git#subdirectory=dlt/dlt-package",
     "python-multipart>=0.0.28",
