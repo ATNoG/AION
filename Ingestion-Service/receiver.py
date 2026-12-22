@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Dict, Set
@@ -505,6 +506,10 @@ async def nef_notify(request: Request):
 
     if not allowed_records:
         return Response(status_code=204)
+
+    # Lets ClickHouse drop duplicates when NATS redelivers a message
+    for rec in allowed_records:
+        rec["record_id"] = str(uuid.uuid4())
 
     # logger.info(f"[NEF RECORDS]\n{json.dumps(allowed_records, indent=2)}")
 

@@ -1,4 +1,5 @@
 import json
+import uuid
 import pytest
 import requests
 from fastapi.testclient import TestClient
@@ -234,6 +235,7 @@ class TestNefNotify:
         assert isinstance(batch, list)
         rec = batch[0]
         assert rec["event"] == "PERF_DATA"
+        assert uuid.UUID(rec["record_id"])
         assert rec["tags"]["ueIpv4Addr"] == "10.0.1.10"
         assert rec["tags"]["snssai_sst"] == 1
         assert rec["tags"]["snssai_sd"] == "000001"
