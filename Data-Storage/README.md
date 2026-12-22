@@ -23,9 +23,22 @@ Base path: `/api/v1`
 
 | Method | Endpoint | Database | Description |
 |---|---|---|---|
-| `GET` | `/processed` | ClickHouse | Query processed/aggregated data |
-| `GET` | `/processed/example` | ClickHouse | Example response schema |
+| `GET` | `/processed` | ClickHouse | Sliding windows built from `blocks_10s` |
+| `GET` | `/processed/fields` | ClickHouse | Known metric fields and their events |
 | `GET` | `/decisions` | ClickHouse | Query decision data |
+
+### `/processed` Query Parameters
+
+| Parameter | Required | Description |
+|---|---|---|
+| `start_time`, `end_time` | yes | Unix timestamps (seconds). Only windows fully inside the range are returned |
+| `window_duration_seconds` | no | 1 to 3600 (default: 60), rounded to the nearest multiple of 10 |
+| `snssai_sst`, `snssai_sd`, `dnn`, `event` | no | Filters |
+| `offset`, `limit` | no | Pagination (default: 0 and 100, max limit: 1000) |
+
+The window size actually used is in `window_duration_seconds` of each row and in the
+`X-Window-Duration-Seconds` header. The step between windows is `SLIDE_INTERVAL`.
+Windows appear as soon as they end, and late records can still change them.
 
 ### `/decisions` Query Parameters
 
@@ -60,6 +73,7 @@ To decompress: base64-decode `compressed_data`, then gzip-decompress.
 | `CLICKHOUSE_PORT` | — | ClickHouse HTTP port |
 | `CLICKHOUSE_USER` | — | ClickHouse user |
 | `CLICKHOUSE_PASSWORD` | — | ClickHouse password |
+| `SLIDE_INTERVAL` | `20` | Sliding window step (seconds), multiple of 10 |
 
 ## Running
 

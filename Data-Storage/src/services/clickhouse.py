@@ -1,4 +1,8 @@
+import math
+import os
+import time
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from queue import Empty, Queue
 
 import clickhouse_connect
@@ -6,6 +10,48 @@ from clickhouse_connect.driver.client import Client
 
 from src.configs.clickhouse_conf import ClickhouseConf
 from src.services.clickhouse_query import QueryCH
+
+BLOCK_SECONDS = 10
+STATS = ("mean", "min", "max", "std", "count")
+
+
+def parse_slide_interval(value: str) -> int:
+    step = int(value)
+    if step <= 0 or step % BLOCK_SECONDS:
+        raise ValueError(f"SLIDE_INTERVAL must be a positive multiple of {BLOCK_SECONDS}, got {value}")
+    return step
+
+
+SLIDE_INTERVAL = parse_slide_interval(os.getenv("SLIDE_INTERVAL", "20"))
+
+
+def nearest_window(seconds: int) -> int:
+    """Round to the nearest multiple of BLOCK_SECONDS (halves go up), never below one block."""
+    return max(BLOCK_SECONDS, (seconds + BLOCK_SECONDS // 2) // BLOCK_SECONDS * BLOCK_SECONDS)
+
+
+def window_to_row(block: dict, window: int) -> dict:
+    end = block["window_end"]
+    row = {
+        "window_start_time": datetime.fromtimestamp(end - window, timezone.utc).replace(tzinfo=None),
+        "window_end_time": datetime.fromtimestamp(end, timezone.utc).replace(tzinfo=None),
+        "window_duration_seconds": window,
+        "sample_count": block["sample_count"],
+        "snssai_sst": block["snssai_sst"],
+        "snssai_sd": block["snssai_sd"],
+        "dnn": block["dnn"],
+        "event": block["event"],
+        "is_encrypted": block["is_encrypted"],
+    }
+    for metric, n in block["counts"].items():
+        total = block["sums"][metric]
+        variance = (block["sums_sq"][metric] - total * total / n) / (n - 1) if n > 1 else 0.0
+        row[f"{metric}_mean"] = total / n
+        row[f"{metric}_min"] = block["mins"][metric]
+        row[f"{metric}_max"] = block["maxs"][metric]
+        row[f"{metric}_std"] = math.sqrt(max(variance, 0.0))
+        row[f"{metric}_count"] = n
+    return row
 
 
 class ClickHouseService:
@@ -44,15 +90,13 @@ class ClickHouseService:
             self._pool.put(client)
 
     def get_metric_keys(self) -> list[str]:
-        with self._get_client() as client:
-            result = client.query(QueryCH.metric_keys)
-            return [row[0] for row in result.result_rows]
+        return list(self.get_metric_event_map())
 
     def get_metric_event_map(self) -> dict[str, list[str]]:
-        """Return {metric_key: [event, ...]} from the materialized view."""
+        """Return {metric_stat: [event, ...]}, e.g. {"pdb_ms_mean": ["PERF_DATA"]}."""
         with self._get_client() as client:
-            result = client.query(QueryCH.metric_event_map)
-            return {row[0]: list(row[1]) for row in result.result_rows}
+            result = client.query(QueryCH.metric_fields)
+            return {f"{metric}_{stat}": list(events) for metric, events in result.result_rows for stat in STATS}
 
     def query_processed(
         self,
@@ -62,66 +106,36 @@ class ClickHouseService:
         dnn: str | None = None,
         snssai_sd: str | None = None,
         event: str | None = None,
-        window_duration_seconds: int | None = None,
+        window_duration_seconds: int = 60,
         offset: int = 0,
         limit: int = 100,
     ) -> list[dict]:
+        """Sliding windows fully inside [start_time, end_time], newest first."""
+        window = nearest_window(window_duration_seconds)
+        start_time = max(0, start_time)
+        end_time = min(end_time, int(time.time()))
+        if start_time + window > end_time:
+            return []
+
         params: dict = {
             "start_time": start_time,
             "end_time": end_time,
+            "window": window,
+            "step": min(SLIDE_INTERVAL, window),
             "offset": offset,
             "limit": limit,
         }
 
-        query = (
-            "SELECT * FROM analytics.processed"
-            " WHERE toUnixTimestamp(window_start) >= {start_time:Int64}"
-            " AND toUnixTimestamp(window_end) <= {end_time:Int64}"
-        )
-
-        if snssai_sst is not None:
-            query += " AND snssai_sst = {snssai_sst:String}"
-            params["snssai_sst"] = snssai_sst
-
-        if dnn is not None:
-            query += " AND dnn = {dnn:String}"
-            params["dnn"] = dnn
-
-        if snssai_sd is not None:
-            query += " AND snssai_sd = {snssai_sd:String}"
-            params["snssai_sd"] = snssai_sd
-
-        if event is not None:
-            query += " AND event = {event:String}"
-            params["event"] = event
-
-        if window_duration_seconds is not None:
-            # Stored as Int32; use exact integer match
-            query += " AND window_duration_seconds = {window_duration_seconds:Int32}"
-            params["window_duration_seconds"] = int(window_duration_seconds)
-
-        # LIMIT 1 BY deduplicates rows with the same identity key
-        # (data-storage can receive the same window more than once on restart).
-        # Key excludes window_start so that LIMIT 1 BY actually collapses duplicates.
-        query += (
-            " ORDER BY window_end DESC"
-            " LIMIT 1 BY snssai_sst, snssai_sd, dnn, event, window_start"
-            " LIMIT {limit:Int32} OFFSET {offset:Int32}"
-        )
+        filters = ""
+        for name, value in (("snssai_sst", snssai_sst), ("snssai_sd", snssai_sd), ("dnn", dnn), ("event", event)):
+            if value is not None:
+                filters += f" AND {name} = {{{name}:String}}"
+                params[name] = value
 
         with self._get_client() as client:
-            result = client.query(query, parameters=params)
-            column_names = result.column_names
-            rows = [dict(zip(column_names, row)) for row in result.result_rows]
+            result = client.query(QueryCH.processed.replace("/*filters*/", filters), parameters=params)
 
-        for row in rows:
-            metrics = row.pop("metrics", {})
-            row.update(metrics)
-            if "window_start" in row:
-                row["window_start_time"] = row.pop("window_start")
-            if "window_end" in row:
-                row["window_end_time"] = row.pop("window_end")
-        return rows
+        return [window_to_row(dict(zip(result.column_names, row)), window) for row in result.result_rows]
 
     def query_decisions(
         self,

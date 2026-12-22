@@ -6,6 +6,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from src.ecies import ecies_encrypt
+from src.services.clickhouse import nearest_window
 from src.services.databases import ClickHouse
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,9 @@ def get_processed_data(
     snssai_sd: str | None = Query(None, description="S-NSSAI SD (slice differentiator, 6 hex digits)"),
     dnn: str | None = Query(None, description="Data Network Name"),
     event: str | None = Query(None, description="Event type filter (e.g. PERF_DATA, UE_MOBILITY)"),
-    window_duration_seconds: int | None = Query(None, description="Window duration filter (seconds)"),
+    window_duration_seconds: int = Query(
+        60, ge=1, le=3600, description="Window duration (seconds), rounded to the nearest multiple of 10"
+    ),
     offset: int = Query(0, ge=0, description="Records to skip"),
     limit: int = Query(100, ge=1, le=1000, description="Max records to return"),
     x_component_id: str = Header(None, alias="X-Component-ID"),
@@ -46,10 +49,13 @@ def get_processed_data(
     """
     Query processed analytics windows from ClickHouse.
 
-    Groups are identified by snssai_sst + dnn + event. Additional UE-level tags
-    (ueIpv4Addr, supi, etc.) are returned in the ue_tags field of each row.
+    Groups are identified by snssai_sst + snssai_sd + dnn + event.
     Metric stats are flattened: thrputUl_mbps_mean, thrputUl_mbps_min, etc.
+    The window duration actually used is in window_duration_seconds of each row
+    and in the X-Window-Duration-Seconds header.
     """
+    window_duration_seconds = nearest_window(window_duration_seconds)
+    window_header = {"X-Window-Duration-Seconds": str(window_duration_seconds)}
     try:
         results = ClickHouse.service.query_processed(
             start_time=start_time,
@@ -96,12 +102,13 @@ def get_processed_data(
             return Response(
                 content=encrypted,
                 media_type="application/octet-stream",
-                headers={"X-Record-Count": str(len(results))},
+                headers={"X-Record-Count": str(len(results)), **window_header},
             )
 
         return Response(
             content=json.dumps(results, default=str),
             media_type="application/json",
+            headers=window_header,
         )
 
     except HTTPException:
