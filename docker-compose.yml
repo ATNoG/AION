@@ -15,11 +15,6 @@ services:
     profiles:
       - producers
 
-  data-storage:
-    depends_on:
-      nats-init:
-        condition: service_completed_successfully
-
   data-ingestion:
     depends_on:
       nats-init:

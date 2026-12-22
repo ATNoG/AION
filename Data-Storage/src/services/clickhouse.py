@@ -1,5 +1,4 @@
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from queue import Empty, Queue
 
 import clickhouse_connect
@@ -7,63 +6,6 @@ from clickhouse_connect.driver.client import Client
 
 from src.configs.clickhouse_conf import ClickhouseConf
 from src.services.clickhouse_query import QueryCH
-
-_KNOWN_TAGS = {"snssai_sst", "snssai_sd", "dnn", "event"}
-_REQUIRED_TAGS = {"snssai_sst", "dnn", "event"}
-
-
-def transform_processor_output(data: dict) -> dict:
-    """
-    Transform a processed window to ClickHouse storage format.
-
-    Input: {tags: {snssai_sst, snssai_sd, dnn, event, ...ue_tags},
-            window_start, window_end, sample_count,
-            metrics: {name: {mean, min, max, std, count}}}
-
-    Metrics are flattened: thrputUl_mbps -> thrputUl_mbps_mean, thrputUl_mbps_min, ...
-    None stat values (zero-fill windows) are omitted from the map.
-    """
-    for field in ("window_start", "window_end", "sample_count", "tags"):
-        if field not in data:
-            raise ValueError(f"Missing required field: {field}")
-
-    if data["window_end"] < data["window_start"]:
-        raise ValueError("window_end must be >= window_start")
-
-    tags = data["tags"]
-    for tag in _REQUIRED_TAGS:
-        if not tags.get(tag):
-            raise ValueError(f"Missing required tag: {tag}")
-
-    ue_tags = {k: str(v) for k, v in tags.items() if k not in _KNOWN_TAGS}
-
-    metrics: dict[str, float] = {}
-    for metric_name, stats in data.get("metrics", {}).items():
-        if isinstance(stats, dict):
-            for stat_name, stat_value in stats.items():
-                if stat_value is not None:
-                    try:
-                        metrics[f"{metric_name}_{stat_name}"] = float(stat_value)
-                    except (TypeError, ValueError):
-                        pass
-        else:
-            try:
-                metrics[metric_name] = float(stats)
-            except (TypeError, ValueError):
-                pass
-
-    return {
-        "window_start": datetime.fromtimestamp(data["window_start"], tz=timezone.utc),
-        "window_end": datetime.fromtimestamp(data["window_end"], tz=timezone.utc),
-        "window_duration_seconds": int(data["window_end"] - data["window_start"]),
-        "sample_count": int(data["sample_count"]),
-        "snssai_sst": tags["snssai_sst"],
-        "snssai_sd": tags.get("snssai_sd", ""),
-        "dnn": tags["dnn"],
-        "event": tags["event"],
-        "ue_tags": ue_tags,
-        "metrics": metrics,
-    }
 
 
 class ClickHouseService:
@@ -111,38 +53,6 @@ class ClickHouseService:
         with self._get_client() as client:
             result = client.query(QueryCH.metric_event_map)
             return {row[0]: list(row[1]) for row in result.result_rows}
-
-    def write_data(self, data: dict) -> None:
-        try:
-            transformed = transform_processor_output(data)
-            column_names = list(transformed.keys())
-            values = [list(transformed.values())]
-            with self._get_client() as client:
-                client.insert(
-                    "analytics.processed",
-                    values,
-                    column_names=column_names,
-                    settings={"async_insert": 1, "wait_for_async_insert": 0},
-                )
-        except Exception as e:
-            raise Exception(f"Failed to write to ClickHouse: {e}")
-
-    def write_batch(self, data_list: list[dict]) -> None:
-        try:
-            transformed_list = [transform_processor_output(d) for d in data_list]
-            if not transformed_list:
-                return
-            column_names = list(transformed_list[0].keys())
-            values = [list(d.values()) for d in transformed_list]
-            with self._get_client() as client:
-                client.insert(
-                    "analytics.processed",
-                    values,
-                    column_names=column_names,
-                    settings={"async_insert": 1, "wait_for_async_insert": 0},
-                )
-        except Exception as e:
-            raise Exception(f"Failed to batch write to ClickHouse: {e}")
 
     def query_processed(
         self,
@@ -239,25 +149,3 @@ class ClickHouseService:
 
         column_names = result.column_names
         return [dict(zip(column_names, row)) for row in result.result_rows]
-
-    def write_decision(
-        self,
-        cell_id: int,
-        timestamp: datetime,
-        compression_method: str,
-        compressed_data: str,
-    ) -> None:
-        try:
-            with self._get_client() as client:
-                count_query = "SELECT COUNT(*) FROM analytics.decisions WHERE cell_id = {cell_id:Int32}"
-                result = client.query(count_query, parameters={"cell_id": cell_id})
-                next_id = result.result_rows[0][0] + 1
-
-                client.insert(
-                    "analytics.decisions",
-                    [[cell_id, next_id, timestamp, compression_method, compressed_data]],
-                    column_names=["cell_id", "id", "timestamp", "compression_method", "compressed_data"],
-                    settings={"async_insert": 1, "wait_for_async_insert": 0},
-                )
-        except Exception as e:
-            raise Exception(f"Failed to write decision to ClickHouse: {e}")

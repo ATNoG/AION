@@ -92,7 +92,7 @@ docker stop nats-test
 
 ## Development Status
 
-- **Broker component**: done; used by ML, Decision and Data-Storage
+- **Broker component**: done; used by ML and Decision
 - **Nginx component**: Container ready, awaiting full pipeline implementation for inter-component communication
 
 ## TODO

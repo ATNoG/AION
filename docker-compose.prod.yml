@@ -7,8 +7,6 @@ services:
 
   nats:
     ports: !reset []
-  influxdb:
-    ports: !reset []
   clickhouse:
     ports: !reset []
   mlservice:

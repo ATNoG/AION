@@ -112,5 +112,5 @@ class SchemaConf(Conf):
 
     @classmethod
     def get_tags(cls) -> set[str]:
-        """Get tag field names for InfluxDB"""
+        """Get tag field names"""
         return cls.tags

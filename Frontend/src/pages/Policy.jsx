@@ -11,8 +11,8 @@ const POLICY_SERVICE_URL = '/policy-api';
 // Format: JSON array of {id, name, group} objects
 //
 // Components can also declare resourceTypes (sink types) they support.
-// For example, data-storage supports "influx" (raw data) and "clickhouse" (processed data).
-// When creating a pipeline, you can select: "data-storage:influx" or "data-storage:clickhouse"
+// For example, data-storage supports "clickhouse" (processed data).
+// When creating a pipeline, you can select: "data-storage:clickhouse"
 const DEFAULT_AVAILABLE_COMPONENTS = [
   { id: 'ingestion-service', name: 'Ingestion Service', group: 'Data' },
   {
@@ -20,7 +20,6 @@ const DEFAULT_AVAILABLE_COMPONENTS = [
     name: 'Data Storage',
     group: 'Storage',
     resourceTypes: [
-      { id: 'influx', name: 'Raw Data (InfluxDB)', description: 'Raw network measurements' },
       { id: 'clickhouse', name: 'Processed Data (ClickHouse)', description: 'Aggregated metrics' }
     ]
   },
@@ -97,7 +96,7 @@ const fetchRegisteredComponents = async () => {
       }
 
       // Extract resourceTypes from allowed_fields keys that match pattern "{component_id}:"
-      // e.g., "data-storage:influx" -> resourceType: "influx" for data-storage component
+      // e.g., "data-storage:clickhouse" -> resourceType: "clickhouse" for data-storage component
       //       "ingestion-service:producer_label" -> resourceType: "producer_label" for ingestion-service
       const componentPrefix = `${comp.component_id}:`;
       if (comp.allowed_fields && Object.keys(comp.allowed_fields).length > 0) {

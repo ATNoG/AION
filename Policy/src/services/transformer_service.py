@@ -254,7 +254,7 @@ class TransformerService:
         Discover available fields for a pipeline from registered component data.
 
         Args:
-            source: Source component ID (may include resource type like "data-storage:influx")
+            source: Source component ID (may include resource type like "data-storage:clickhouse")
             sink: Sink component ID (may include resource type like "data-storage:clickhouse")
 
         Returns:
@@ -309,7 +309,7 @@ class TransformerService:
         #    (moved BEFORE wildcard so explicit sink mappings take priority)
         elif sink in source_config.allowed_fields:
             logger.info(f"Found sink '{sink}' in allowed_fields")
-            # Extract category from sink key (e.g., "data-storage:influx" -> "influx")
+            # Extract category from sink key (e.g., "data-storage:clickhouse" -> "clickhouse")
             if ":" in sink:
                 category = sink.split(":", 1)[1]
             else:
