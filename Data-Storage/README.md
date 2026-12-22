@@ -14,6 +14,9 @@ Records without a valid timestamp go to `analytics.raw_errors` (30 days).
 
 NATS can deliver a message twice, so queries on `analytics.raw` must use `FINAL` or `LIMIT 1 BY record_id`.
 
+`analytics.blocks_10s` holds 10 second aggregates of `raw`, refreshed every 10 seconds. Query it with `FINAL` too.
+Encrypted values are not aggregated. Blocks that contain encrypted records have `is_encrypted = true`.
+
 ## API
 
 Base path: `/api/v1`
