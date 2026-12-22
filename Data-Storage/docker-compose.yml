@@ -1,32 +1,68 @@
+x-clickhouse-node: &clickhouse-node
+  build:
+    context: .
+    dockerfile: docker/Dockerfile.clickhouse
+  environment:
+    - CLICKHOUSE_DB=${CLICKHOUSE_DB}
+    - CLICKHOUSE_USER=${CLICKHOUSE_USER}
+    - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD must be set}
+    - CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS=1
+    - RAW_RETENTION_DAYS=${RAW_RETENTION_DAYS:-365}
+    - NATS_URL=${NATS_URL}
+  depends_on:
+    clickhouse:
+      condition: service_healthy
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "clickhouse-client --host $$(hostname) --query 'SELECT 1'"]
+    interval: 5s
+    timeout: 3s
+    retries: 5
+    start_period: 60s
+
 services:
   #---- Databases
-  clickhouse:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.clickhouse
-    container_name: clickhouse
-    ports:
-      - "${CLICKHOUSE_HTTP_PORT}:${CLICKHOUSE_HTTP_PORT}"
-      - "${CLICKHOUSE_TCP_PORT}:${CLICKHOUSE_TCP_PORT}"
-    environment:
-      - CLICKHOUSE_DB=${CLICKHOUSE_DB}
-      - CLICKHOUSE_USER=${CLICKHOUSE_USER}
-      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD must be set}
-      - CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS=1
-      - RAW_RETENTION_DAYS=${RAW_RETENTION_DAYS:-365}
-      - NATS_URL=${NATS_URL}
+  clickhouse-keeper:
+    image: clickhouse/clickhouse-keeper:26.8.72.6
+    container_name: clickhouse-keeper
     volumes:
-      - clickhouse_data:/var/lib/clickhouse
-      - clickhouse_logs:/var/log/clickhouse-server
+      - ./docker/keeper.xml:/etc/clickhouse-keeper/keeper_config.d/keeper.xml:ro
+      - clickhouse_keeper:/var/lib/clickhouse
     networks:
       - nwdaf-network
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "clickhouse-client --host clickhouse --query 'SELECT 1'"]
+      test: ["CMD-SHELL", "echo ruok | nc -w1 127.0.0.1 9181 | grep imok"]
       interval: 5s
       timeout: 3s
       retries: 5
-      start_period: 60s
+
+  clickhouse:
+    <<: *clickhouse-node
+    container_name: clickhouse
+    hostname: clickhouse-1
+    ports:
+      - "${CLICKHOUSE_HTTP_PORT}:${CLICKHOUSE_HTTP_PORT}"
+      - "${CLICKHOUSE_TCP_PORT}:${CLICKHOUSE_TCP_PORT}"
+    depends_on:
+      clickhouse-keeper:
+        condition: service_healthy
+    volumes:
+      - clickhouse_1:/var/lib/clickhouse
+    networks:
+      nwdaf-network:
+        aliases: [clickhouse-1]
+
+  # To add a replica, copy this service and its volume with the next number
+  clickhouse-2:
+    <<: *clickhouse-node
+    container_name: clickhouse-2
+    hostname: clickhouse-2
+    volumes:
+      - clickhouse_2:/var/lib/clickhouse
+    networks:
+      nwdaf-network:
+        aliases: [clickhouse]
 
   data-storage:
     build:
@@ -55,8 +91,9 @@ services:
     restart: unless-stopped
 
 volumes:
-  clickhouse_data:
-  clickhouse_logs:
+  clickhouse_keeper:
+  clickhouse_1:
+  clickhouse_2:
 
 networks:
   nwdaf-network:

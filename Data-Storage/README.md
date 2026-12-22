@@ -17,6 +17,23 @@ NATS can deliver a message twice, so queries on `analytics.raw` must use `FINAL`
 `analytics.blocks_10s` holds 10 second aggregates of `raw`, refreshed every 10 seconds. Query it with `FINAL` too.
 Encrypted values are not aggregated. Blocks that contain encrypted records have `is_encrypted = true`.
 
+### Replication
+
+Two ClickHouse nodes (`clickhouse`, `clickhouse-2`) hold a full copy of every table. They share the work of
+reading from NATS, and the API spreads its queries over the nodes that are up. If one node stops, the
+others carry on and it catches up when it returns.
+
+To add a node, copy the `clickhouse-2` service in `docker-compose.yml` with the next number, add its volume, and run
+`docker compose up -d --build`. It copies the existing data by itself, and the API starts using it within its next few
+hundred queries.
+
+`clickhouse-keeper` coordinates the nodes. While it is down, queries still work but nothing new is stored. NATS keeps
+the records for up to 24 hours and they are stored when it returns. A node that restarts meanwhile only comes up once
+Keeper is back. In production run 3 keepers, on different machines.
+
+After removing a node for good, run `SYSTEM DROP REPLICA '<name>'` on another one. The name is the one with value 0 in
+`SELECT replica_is_active FROM system.replicas`.
+
 ## API
 
 Base path: `/api/v1`

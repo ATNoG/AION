@@ -1,5 +1,7 @@
 import math
 import os
+import random
+import socket
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -7,6 +9,9 @@ from queue import Empty, Queue
 
 import clickhouse_connect
 from clickhouse_connect.driver.client import Client
+from clickhouse_connect.driver.exceptions import OperationalError
+from clickhouse_connect.driver.httputil import get_pool_manager
+from urllib3.exceptions import HTTPError
 
 from src.configs.clickhouse_conf import ClickhouseConf
 from src.services.clickhouse_query import QueryCH
@@ -59,18 +64,38 @@ class ClickHouseService:
         self.conf = ClickhouseConf()
         self._pool: Queue[Client] = Queue(maxsize=pool_size)
         self._pool_size = pool_size
+        # By default each new client leaks its connections when it is replaced
+        self._http = get_pool_manager()
 
     def connect(self):
         for _ in range(self._pool_size):
             self._pool.put(self._create_client())
 
     def _create_client(self) -> Client:
-        return clickhouse_connect.get_client(
-            host=self.conf.host,
-            port=self.conf.port,
-            username=self.conf.user,
-            password=self.conf.password,
-        )
+        """Connect to a random replica that is up. The host name resolves to all of them."""
+        nodes = [info[4][0] for info in socket.getaddrinfo(self.conf.host, self.conf.port, type=socket.SOCK_STREAM)]
+        random.shuffle(nodes)
+        for node in nodes:
+            try:
+                return clickhouse_connect.get_client(
+                    host=node,
+                    port=self.conf.port,
+                    username=self.conf.user,
+                    password=self.conf.password,
+                    connect_timeout=1,
+                    pool_mgr=self._http,
+                )
+            except OperationalError as e:
+                error = e
+        raise error
+
+    @staticmethod
+    def _is_up(client: Client) -> bool:
+        """Like client.ping(), which takes 6 seconds to notice a dead node."""
+        try:
+            return client.http.request("GET", f"{client.url}/ping", timeout=1, retries=False).status == 200
+        except HTTPError:
+            return False
 
     @contextmanager
     def _get_client(self):
@@ -85,6 +110,9 @@ class ClickHouseService:
             yield client
             return
         try:
+            # Reconnect 1 in 100 times, so reads spread to replicas that joined or came back
+            if random.random() < 0.01 or not self._is_up(client):
+                client = self._create_client()
             yield client
         finally:
             self._pool.put(client)

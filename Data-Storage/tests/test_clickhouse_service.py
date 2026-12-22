@@ -4,6 +4,9 @@ from itertools import combinations
 from statistics import stdev
 from unittest.mock import MagicMock, patch
 
+from clickhouse_connect.driver.exceptions import OperationalError
+from urllib3.exceptions import HTTPError
+
 from src.services.clickhouse import ClickHouseService, nearest_window, parse_slide_interval
 
 FILTERS = {"snssai_sst": "1", "snssai_sd": "000001", "dnn": "internet", "event": "PERF_DATA"}
@@ -33,6 +36,26 @@ class TestClickHouseService:
         service = ClickHouseService(pool_size=2)
         service.connect()
         assert service._pool.qsize() == 2
+
+    def test_dead_replica_is_replaced(self):
+        def connect(host, **_):
+            if host == "10.0.0.1":
+                raise OperationalError("down")
+            return MagicMock(host=host)
+
+        addresses = [(None, None, None, "", (ip, 8123)) for ip in ("10.0.0.1", "10.0.0.2")]
+        with (
+            patch("socket.getaddrinfo", return_value=addresses),
+            patch("clickhouse_connect.get_client", side_effect=connect),
+        ):
+            service = ClickHouseService(pool_size=1)
+            dead = MagicMock()
+            dead.http.request.side_effect = HTTPError
+            for _ in range(20):
+                service._pool.put(dead)
+                with service._get_client() as client:
+                    assert client.host == "10.0.0.2"
+                assert service._pool.get() is client
 
     def test_get_metric_keys(self, clickhouse_service, mock_clickhouse_client):
         mock_result = MagicMock()

@@ -1,3 +1,4 @@
+-- The block with the most samples wins, so a replica that is still catching up cannot replace a complete one
 CREATE TABLE IF NOT EXISTS analytics.blocks_10s
 (
     block_start  DateTime('UTC'),
@@ -14,14 +15,12 @@ CREATE TABLE IF NOT EXISTS analytics.blocks_10s
     is_encrypted Bool,
     computed_at  DateTime('UTC')
 )
-ENGINE = ReplacingMergeTree(computed_at)
+ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{database}/{table}', '{server_uuid}', sample_count)
 PARTITION BY toYYYYMM(block_start)
 ORDER BY (snssai_sst, snssai_sd, dnn, event, block_start)
 TTL block_start + INTERVAL 365 DAY;
 
-ALTER TABLE analytics.raw ADD INDEX IF NOT EXISTS ingested_at_idx ingested_at TYPE minmax;
-
--- Recomputes every block that received records since the last run, so late data is included
+-- Recomputes every block that received records since 2 minutes before the last run, so late data is included
 CREATE MATERIALIZED VIEW IF NOT EXISTS analytics.blocks_10s_mv
 REFRESH EVERY 10 SECOND APPEND TO analytics.blocks_10s AS
 WITH
@@ -30,7 +29,7 @@ WITH
     (
         SELECT DISTINCT toStartOfInterval(timestamp, INTERVAL 10 SECOND) AS block
         FROM analytics.raw
-        WHERE ingested_at >= toDateTime(greatest(last_run, 30) - 30, 'UTC')
+        WHERE ingested_at >= toDateTime(greatest(last_run, 120) - 120, 'UTC')
     )
 SELECT
     toStartOfInterval(timestamp, INTERVAL 10 SECOND) AS block_start,
@@ -52,4 +51,10 @@ WHERE timestamp >= (SELECT min(block) FROM touched)
   AND toStartOfInterval(timestamp, INTERVAL 10 SECOND) IN (SELECT block FROM touched)
   AND snssai_sst != ''
   AND dnn != ''
-GROUP BY block_start, snssai_sst, snssai_sd, dnn, event;
+GROUP BY block_start, snssai_sst, snssai_sd, dnn, event
+HAVING (block_start, snssai_sst, snssai_sd, dnn, event, sample_count) NOT IN
+(
+    SELECT block_start, snssai_sst, snssai_sd, dnn, event, sample_count
+    FROM analytics.blocks_10s
+    WHERE block_start IN (SELECT block FROM touched)
+);

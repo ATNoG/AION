@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS analytics.metric_fields
     event  LowCardinality(String),
     metric String
 )
-ENGINE = ReplacingMergeTree
+ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{database}/{table}', '{server_uuid}')
 ORDER BY (event, metric);
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS analytics.metric_fields_mv TO analytics.metric_fields AS

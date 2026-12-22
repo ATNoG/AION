@@ -26,9 +26,10 @@ CREATE TABLE IF NOT EXISTS analytics.raw
     metrics           Map(LowCardinality(String), Float64),
     metrics_other     Map(LowCardinality(String), String),
     metrics_encrypted Map(LowCardinality(String), String),
-    is_encrypted      Bool
+    is_encrypted      Bool,
+    INDEX ingested_at_idx ingested_at TYPE minmax
 )
-ENGINE = ReplacingMergeTree
+ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{database}/{table}', '{server_uuid}')
 PARTITION BY toYYYYMM(timestamp)
 ORDER BY (snssai_sst, snssai_sd, dnn, event, timestamp, record_id)
 TTL timestamp + INTERVAL $days DAY;
@@ -38,7 +39,7 @@ CREATE TABLE IF NOT EXISTS analytics.raw_errors
     received_at DateTime('UTC') DEFAULT now(),
     record      String
 )
-ENGINE = MergeTree
+ENGINE = ReplicatedMergeTree('/clickhouse/tables/{database}/{table}', '{server_uuid}')
 ORDER BY received_at
 TTL received_at + INTERVAL 30 DAY;
 

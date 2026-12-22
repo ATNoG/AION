@@ -31,14 +31,14 @@ def service():
 
 @pytest.fixture(scope="module")
 def samples(service):
-    """Blocks for 10 minutes of random samples with a gap, each block written twice."""
+    """10 minutes of random samples with a gap. Each block is written again later with fewer samples."""
     rng = random.Random(1)
     dnn = f"test-{uuid.uuid4()}"
     data = [(BASE + s, rng.uniform(0, 100)) for s in range(600) if not 200 <= s < 330]
     rows = []
     for start in range(BASE, BASE + 600, 10):
         values = [v for ts, v in data if start <= ts < start + 10]
-        for n, computed_at in ((1, start + 10), (len(values), start + 20)):
+        for n, computed_at in ((len(values), start + 10), (1, start + 20)):
             part = values[:n]
             if part:
                 rows.append([

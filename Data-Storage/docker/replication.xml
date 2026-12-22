@@ -1,0 +1,12 @@
+<clickhouse>
+    <zookeeper>
+        <node>
+            <host>clickhouse-keeper</host>
+            <port>9181</port>
+        </node>
+    </zookeeper>
+    <interserver_http_credentials>
+        <user>replication</user>
+        <password from_env="CLICKHOUSE_PASSWORD"/>
+    </interserver_http_credentials>
+</clickhouse>
