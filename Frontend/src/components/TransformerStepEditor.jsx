@@ -242,7 +242,7 @@ const TransformerStepEditor = ({ step, onSave, onCancel, availableFields }) => {
       {renderExperimentalBanner()}
       {renderFieldSelector('Fields to Encrypt')}
       <p className="text-xs text-gray-500">
-        Fields are encrypted with CKKS homomorphic encryption. The Data Processor can aggregate them without decrypting.
+        Fields are encrypted with CKKS homomorphic encryption.
       </p>
     </div>
   );

@@ -88,7 +88,6 @@ async def lifespan(app: FastAPI):
             print(f"Got {len(influx_fields)} Influx fields, {len(clickhouse_fields)} ClickHouse fields")
 
             print("Registering with Policy Service...")
-            # Combine all storage fields for processors
             all_storage_fields = influx_fields + clickhouse_fields
 
             result = await _async_client.register_component(
@@ -99,9 +98,6 @@ async def lifespan(app: FastAPI):
                 allowed_fields={
                     "data-storage:influx": influx_fields,
                     "data-storage:clickhouse": clickhouse_fields,
-                    # Explicitly add processors as sinks so field discovery works
-                    "data-processor-60s": all_storage_fields,
-                    "data-processor-300s": all_storage_fields,
                     "*": all_storage_fields,  # Wildcard for any other sink
                 }
             )

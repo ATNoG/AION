@@ -5,7 +5,6 @@ include:
   - path: Data-Storage/docker-compose.yml
   - path: Policy/docker-compose.yml
   - path: Ingestion-Service/docker-compose.yml
-  - path: Data-Processor/docker-compose.yml
   - path: ML/docker-compose.yml
   - path: Decision/docker-compose.yml
   - path: Frontend/docker-compose.yml
@@ -22,11 +21,6 @@ services:
         condition: service_completed_successfully
 
   data-ingestion:
-    depends_on:
-      nats-init:
-        condition: service_completed_successfully
-
-  processor1:
     depends_on:
       nats-init:
         condition: service_completed_successfully

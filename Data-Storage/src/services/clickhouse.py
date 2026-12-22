@@ -14,7 +14,7 @@ _REQUIRED_TAGS = {"snssai_sst", "dnn", "event"}
 
 def transform_processor_output(data: dict) -> dict:
     """
-    Transform Data-Processor window output to ClickHouse storage format.
+    Transform a processed window to ClickHouse storage format.
 
     Input: {tags: {snssai_sst, snssai_sd, dnn, event, ...ue_tags},
             window_start, window_end, sample_count,

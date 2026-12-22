@@ -15,8 +15,6 @@ const POLICY_SERVICE_URL = '/policy-api';
 // When creating a pipeline, you can select: "data-storage:influx" or "data-storage:clickhouse"
 const DEFAULT_AVAILABLE_COMPONENTS = [
   { id: 'ingestion-service', name: 'Ingestion Service', group: 'Data' },
-  { id: 'data-processor-60s', name: 'Data Processor (60s)', group: 'Processing' },
-  { id: 'data-processor-300s', name: 'Data Processor (300s)', group: 'Processing' },
   {
     id: 'data-storage',
     name: 'Data Storage',
