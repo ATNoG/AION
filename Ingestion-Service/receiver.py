@@ -507,7 +507,6 @@ async def nef_notify(request: Request):
     if not allowed_records:
         return Response(status_code=204)
 
-    # Lets ClickHouse drop duplicates when NATS redelivers a message
     for rec in allowed_records:
         rec["record_id"] = str(uuid.uuid4())
 

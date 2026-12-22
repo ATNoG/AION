@@ -1,3 +1,3 @@
-FROM clickhouse/clickhouse-server:24.1.2.5
+FROM clickhouse/clickhouse-server:26.8.72.6
 
 COPY sql/ /docker-entrypoint-initdb.d/

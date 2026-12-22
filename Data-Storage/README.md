@@ -6,7 +6,13 @@ Read-only REST API over ClickHouse. This service does not consume from NATS.
 
 | Database | Port | Used For |
 |---|---|---|
-| ClickHouse | `8123` (HTTP), `9000` (TCP) | Processed analytics + decisions |
+| ClickHouse | `8123` (HTTP), `9000` (TCP) | Raw records (`analytics.raw`) |
+
+ClickHouse itself consumes `aion.raw` from NATS JetStream into `analytics.raw`. `sql/01_create_raw.sh`
+sets this up and runs on every start. Records are kept for `RAW_RETENTION_DAYS` (default 365).
+Records without a valid timestamp go to `analytics.raw_errors` (30 days).
+
+NATS can deliver a message twice, so queries on `analytics.raw` must use `FINAL` or `LIMIT 1 BY record_id`.
 
 ## API
 

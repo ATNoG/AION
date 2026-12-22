@@ -46,6 +46,7 @@ services:
 
     volumes:
       - ./nats/streams:/streams:ro
+      - ./nats/consumers:/consumers:ro
 
     # add is idempotent for an identical config; a changed config fails add (err 10058) and is applied by edit
     entrypoint:
@@ -58,6 +59,14 @@ services:
             || nats -s nats://nats:4222 stream edit "$$n" --config "$$f" -f >/dev/null \
             || { echo "failed to provision stream $$n"; exit 1; }
           echo "stream $$n ready"
+        done
+        for f in /consumers/*/*.json; do
+          s=$$(basename "$$(dirname "$$f")")
+          n=$$(basename "$$f" .json)
+          nats -s nats://nats:4222 consumer add "$$s" "$$n" --config "$$f" >/dev/null 2>&1 \
+            || nats -s nats://nats:4222 consumer edit "$$s" "$$n" --config "$$f" -f >/dev/null \
+            || { echo "failed to provision consumer $$s/$$n"; exit 1; }
+          echo "consumer $$s/$$n ready"
         done
 
     networks:

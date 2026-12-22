@@ -1,0 +1,10 @@
+{
+  "durable_name": "clickhouse",
+  "filter_subject": "aion.raw",
+  "deliver_policy": "all",
+  "ack_policy": "explicit",
+  "ack_wait": 60000000000,
+  "max_deliver": -1,
+  "max_ack_pending": 100000,
+  "replay_policy": "instant"
+}

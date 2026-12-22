@@ -11,7 +11,10 @@ services:
     environment:
       - CLICKHOUSE_DB=${CLICKHOUSE_DB}
       - CLICKHOUSE_USER=${CLICKHOUSE_USER}
-      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD}
+      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD must be set}
+      - CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS=1
+      - RAW_RETENTION_DAYS=${RAW_RETENTION_DAYS:-365}
+      - NATS_URL=${NATS_URL}
     volumes:
       - clickhouse_data:/var/lib/clickhouse
       - clickhouse_logs:/var/log/clickhouse-server
@@ -19,10 +22,11 @@ services:
       - nwdaf-network
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      test: ["CMD-SHELL", "clickhouse-client --host clickhouse --query 'SELECT 1'"]
       interval: 5s
       timeout: 3s
       retries: 5
+      start_period: 60s
 
   data-storage:
     build:
