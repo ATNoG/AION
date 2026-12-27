@@ -301,7 +301,7 @@ async def _start_pipeline(
     import nats
     from aion_broker import subscribe
 
-    nc = await nats.connect(settings.NATS_URL)
+    nc = await nats.connect(settings.NATS_URL, max_reconnect_attempts=-1)
     js = nc.jetstream()
 
     llm_client = LLMClient()

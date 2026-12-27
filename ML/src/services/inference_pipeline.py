@@ -192,7 +192,7 @@ async def _start_pipeline():
     from src.services.data_storage_client import DataStorageClient
     from src.services.mlflow_service import MLflowService
 
-    nc = await nats.connect(settings.NATS_URL)
+    nc = await nats.connect(settings.NATS_URL, max_reconnect_attempts=-1)
     js = nc.jetstream()
 
     db = SessionLocal()

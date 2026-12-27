@@ -190,7 +190,7 @@ class NatsSinkManager:
 
     async def start(self):
         self._loop = asyncio.get_event_loop()
-        self._nc = await nats.connect(self.nats_url)
+        self._nc = await nats.connect(self.nats_url, max_reconnect_attempts=-1)
         js = self._nc.jetstream()
 
         logger.info(f"NATS connected to {self.nats_url}, subscribing to {SUBJECTS} as '{self.durable}'")

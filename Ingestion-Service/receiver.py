@@ -300,7 +300,7 @@ manager = ConnectionManager()
 async def lifespan(app: FastAPI):
     global nc, js
 
-    nc = await nats.connect(NATS_URL)
+    nc = await nats.connect(NATS_URL, max_reconnect_attempts=-1)
     js = nc.jetstream()  # the RAW stream is provisioned by nats-init (Infra/nats/streams/RAW.json)
 
     if policy_client is not None:

@@ -178,7 +178,7 @@ async def main():
                 logger.warning(f"Failed to register with Policy Service: {e}")
                 policy_client = None
 
-        nc = await nats.connect(NATS_URL)
+        nc = await nats.connect(NATS_URL, max_reconnect_attempts=-1)
         js = nc.jetstream()
         logger.info(f"Connected to NATS at {NATS_URL}")
 
