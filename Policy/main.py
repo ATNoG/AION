@@ -5,7 +5,6 @@ This is the main entry point for the Policy Enforcement Service.
 It provides a REST API for policy checking, data transformation,
 component registration, and ML model access control.
 """
-import os
 import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
@@ -107,23 +106,22 @@ async def lifespan(app: FastAPI):
     # so stale / test components from previous runs never pollute the list.
     logger.info("Component registry starting empty — live components will register on connect")
 
-    # Register Kafka as infrastructure component
-    kafka_bootstrap = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
+    # Register the message bus as infrastructure component
     try:
         await component_service.register_component(
-            component_id="kafka",
+            component_id="message-bus",
             component_type=ComponentType.INFRASTRUCTURE,
             role="Messaging",
             data_columns=[],  # No specific fields - wildcard
             allowed_fields={
-                # Wildcard pattern - kafka can produce to ANY sink with any fields
+                # Wildcard pattern - the message bus can produce to ANY sink with any fields
                 "*": ["*"]
             },
             auto_create_attributes=False
         )
-        logger.info(f"Kafka registered as infrastructure component: {kafka_bootstrap}")
+        logger.info("Message bus registered as infrastructure component")
     except Exception as e:
-        logger.warning(f"Failed to register Kafka component: {e}")
+        logger.warning(f"Failed to register message bus component: {e}")
 
     logger.info("Policy Service started successfully")
 

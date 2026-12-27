@@ -81,7 +81,7 @@ async def policy_produce_task(policy_client) -> None:
             if policy_client is not None:
                 result = await policy_client.process_data(
                     source_id=POLICY_COMPONENT_ID,
-                    sink_id="kafka",
+                    sink_id="message-bus",
                     data={**data.get("tags", {}), **data.get("metrics", {})},
                     action="write",
                 )

@@ -477,7 +477,7 @@ async def nef_notify(request: Request):
             *(
                 policy_client.process_data(
                     source_id=POLICY_COMPONENT_ID,
-                    sink_id="nats",
+                    sink_id="message-bus",
                     data={**rec.get("tags", {}), **rec.get("metrics", {})},
                     action="write",
                 )
