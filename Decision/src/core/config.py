@@ -7,12 +7,13 @@ class Settings(BaseSettings):
 
     BLACKLIST_ENABLED: bool = True
 
-    KAFKA_HOST: str = "kafka"
-    KAFKA_PORT: str = "9092"
-    KAFKA_INPUT_TOPIC: str = "network.ml.results"
-    KAFKA_OUTPUT_TOPIC: str = "network.decisions"
-    KAFKA_ENABLED: bool = True
-    KAFKA_DEBOUNCE_SECONDS: int = 60
+    NATS_URL: str = "nats://nats:4222"
+    # subjects must match Infra/nats/streams/{ML_RESULTS,DECISIONS}.json
+    NATS_INPUT_SUBJECT: str = "aion.ml.results"
+    NATS_OUTPUT_SUBJECT: str = "aion.decisions"
+    NATS_DURABLE: str = "decision"  # shared by all replicas, so they split the messages
+    NATS_ENABLED: bool = True
+    DEBOUNCE_SECONDS: int = 60
 
     LLM_URL: str = "localhost"
     LLM_API_KEY: str = "my-api-key"

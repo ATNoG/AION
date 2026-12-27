@@ -466,7 +466,7 @@ async def lifespan(app: FastAPI):
         finally:
             _db.close()
 
-    if settings.KAFKA_ENABLED:
+    if settings.NATS_ENABLED:
         setup_inference_pipeline()
 
     # Release any training locks left over from a previous crash or restart

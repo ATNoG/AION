@@ -7,9 +7,7 @@ services:
     ports:
       - "7000:7000"
     environment:
-      - KAFKA_HOST=${KAFKA_HOST}
-      - KAFKA_PORT=${KAFKA_PORT}
-      - KAFKA_TOPIC=network.data.ingested
+      - NATS_URL=${NATS_URL:-nats://nats:4222}
       - CORS_ORIGINS=${DASHBOARD_URL},http://localhost:3000,http://127.0.0.1:5173
       - POLICY_SERVICE_URL=${POLICY_SERVICE_URL}
       - POLICY_COMPONENT_ID=data-ingestion

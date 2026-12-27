@@ -68,4 +68,7 @@ Base path: `/v1`
 | `TRAIN_KUBE_IMAGE` | Training worker container image |
 | `MONITORING_ENABLED` | Enable background monitoring loop (default: `true`) |
 | `MONITORING_INTERVAL_SECONDS` | Monitor check interval (default: `300`) |
+| `NATS_URL` | NATS server URL (default: `nats://nats:4222`) |
+| `NATS_ENABLED` | Enable NATS inference pipeline (default: `true`) |
+| `DEBOUNCE_SECONDS` | Minimum seconds between pipeline runs per tag combo (default: `30`) |
 | `API_PORT` | Port (default: `8060`) |

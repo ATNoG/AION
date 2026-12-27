@@ -4,9 +4,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      additional_contexts:
+        broker: ../packages/broker
     environment:
-      - KAFKA_HOST=${KAFKA_HOST:-kafka}
-      - KAFKA_PORT=${KAFKA_PORT:-9092}
+      - NATS_URL=${NATS_URL:-nats://nats:4222}
       - WINDOW_DURATION=60
       - SLIDE_INTERVAL=${SLIDE_INTERVAL_60:-60}
       - ALLOWED_LATENESS=20
@@ -23,9 +24,10 @@ services:
   #  build:
   #    context: .
   #    dockerfile: Dockerfile
+  #    additional_contexts:
+  #      broker: ../packages/broker
   #  environment:
-  #    - KAFKA_HOST=${KAFKA_HOST:-kafka}
-  #    - KAFKA_PORT=${KAFKA_PORT:-9092}
+  #    - NATS_URL=${NATS_URL:-nats://nats:4222}
   #    - WINDOW_DURATION=300
   #    - SLIDE_INTERVAL=${SLIDE_INTERVAL_300:-300}
   #    - ALLOWED_LATENESS=30

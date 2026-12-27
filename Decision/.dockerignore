@@ -1,0 +1,4 @@
+# the image builds its own .venv; a local one (with host-path .pth files) would overwrite it on `COPY . .`
+.venv
+__pycache__
+.pytest_cache

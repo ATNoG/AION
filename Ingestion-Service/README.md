@@ -1,6 +1,6 @@
 # pei-nwdaf-data-ingestion
 
-Receives NEF event notifications (TS 29.591) and publishes normalized records to Kafka.
+Receives NEF event notifications (TS 29.591) and publishes normalized records to the NATS JetStream `RAW` stream (subject `aion.raw`).
 
 ## How it works
 
@@ -47,8 +47,7 @@ curl -X POST http://localhost:7000/nef/subscriptions \
 
 | Variable | Default | Description |
 |---|---|---|
-| `KAFKA_HOST` | `kafka` | Kafka broker host |
-| `KAFKA_PORT` | `9092` | Kafka broker port |
+| `NATS_URL` | `nats://localhost:4222` | NATS server URL |
 | `POLICY_SERVICE_URL` | `http://policy-service:8788` | Policy service URL |
 | `POLICY_ENABLED` | `false` | Enable policy enforcement |
 | `HOST` | `data-ingestion` | Hostname used in NEF callback URL |

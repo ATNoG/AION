@@ -11,11 +11,18 @@ NOTIF_ID = "test-notif-001"
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
 @pytest.fixture
-def mock_kafka_bridge():
-    mock = MagicMock()
-    mock.produce = MagicMock(return_value=True)
-    mock.close = AsyncMock()
-    return mock
+def mock_js():
+    js = MagicMock()
+    js.publish = AsyncMock()
+    return js
+
+
+def _nats_connect(js):
+    """Stand-in for nats.connect() returning a connection whose jetstream() is `js`."""
+    nc = MagicMock()
+    nc.jetstream = MagicMock(return_value=js)
+    nc.drain = AsyncMock()
+    return AsyncMock(return_value=nc)
 
 
 @pytest.fixture
@@ -29,8 +36,8 @@ def mock_nf_registry():
 
 
 @pytest.fixture
-def client(mock_kafka_bridge, mock_nf_registry):
-    with patch("receiver.PyKafBridge", return_value=mock_kafka_bridge), \
+def client(mock_js, mock_nf_registry):
+    with patch("receiver.nats.connect", _nats_connect(mock_js)), \
          patch("receiver.nf_registry", mock_nf_registry):
         from receiver import app
         with TestClient(app) as c:
@@ -38,7 +45,7 @@ def client(mock_kafka_bridge, mock_nf_registry):
 
 
 @pytest.fixture
-def client_with_sub(mock_kafka_bridge, mock_nf_registry):
+def client_with_sub(mock_js, mock_nf_registry):
     """Client where notifId is already registered with snssai+dnn context."""
     mock_nf_registry.get.return_value = {
         "notif_id": NOTIF_ID,
@@ -49,7 +56,7 @@ def client_with_sub(mock_kafka_bridge, mock_nf_registry):
         "nef_url": "http://nef:8090/nnef-event-exposure/v1/subscriptions",
         "created_at": 1000000,
     }
-    with patch("receiver.PyKafBridge", return_value=mock_kafka_bridge), \
+    with patch("receiver.nats.connect", _nats_connect(mock_js)), \
          patch("receiver.nf_registry", mock_nf_registry):
         from receiver import app
         with TestClient(app) as c:
@@ -200,7 +207,7 @@ class TestNefNotify:
         response = client.post("/nef/notify", json={"notifId": "unknown", "eventNotifs": []})
         assert response.status_code == 403
 
-    def test_perf_data_event(self, client_with_sub, mock_kafka_bridge):
+    def test_perf_data_event(self, client_with_sub, mock_js):
         payload = {
             "notifId": NOTIF_ID,
             "eventNotifs": [{
@@ -221,9 +228,9 @@ class TestNefNotify:
         }
         response = client_with_sub.post("/nef/notify", json=payload)
         assert response.status_code == 204
-        mock_kafka_bridge.produce.assert_called_once()
+        mock_js.publish.assert_awaited_once()
 
-        batch = json.loads(mock_kafka_bridge.produce.call_args[0][1])
+        batch = json.loads(mock_js.publish.call_args[0][1])
         assert isinstance(batch, list)
         rec = batch[0]
         assert rec["event"] == "PERF_DATA"
@@ -236,7 +243,7 @@ class TestNefNotify:
         assert rec["metrics"]["pdb_ms"] == 18
         assert rec["metrics"]["plr_per_thousand"] == 17
 
-    def test_ue_mobility_event(self, client_with_sub, mock_kafka_bridge):
+    def test_ue_mobility_event(self, client_with_sub, mock_js):
         payload = {
             "notifId": NOTIF_ID,
             "eventNotifs": [{
@@ -265,9 +272,9 @@ class TestNefNotify:
         }
         response = client_with_sub.post("/nef/notify", json=payload)
         assert response.status_code == 204
-        mock_kafka_bridge.produce.assert_called_once()
+        mock_js.publish.assert_awaited_once()
 
-        batch = json.loads(mock_kafka_bridge.produce.call_args[0][1])
+        batch = json.loads(mock_js.publish.call_args[0][1])
         rec = batch[0]
         assert rec["event"] == "UE_MOBILITY"
         assert rec["tags"]["supi"] == "imsi-001011234567890"
@@ -275,7 +282,7 @@ class TestNefNotify:
         assert rec["metrics"]["trajectory"][0]["tac"] == "000001"
         assert rec["metrics"]["trajectory"][1]["nrCellId"] == "000000002"
 
-    def test_ue_comm_event(self, client_with_sub, mock_kafka_bridge):
+    def test_ue_comm_event(self, client_with_sub, mock_js):
         # TS 29.591 UeCommunication: ulVol/dlVol/commDur are top-level scalars
         # on the info entry; comms[] only carries per-period startTime/endTime.
         payload = {
@@ -297,9 +304,9 @@ class TestNefNotify:
         }
         response = client_with_sub.post("/nef/notify", json=payload)
         assert response.status_code == 204
-        mock_kafka_bridge.produce.assert_called_once()
+        mock_js.publish.assert_awaited_once()
 
-        batch = json.loads(mock_kafka_bridge.produce.call_args[0][1])
+        batch = json.loads(mock_js.publish.call_args[0][1])
         rec = batch[0]
         assert rec["event"] == "UE_COMM"
         assert rec["tags"]["supi"] == "imsi-001011234567890"
@@ -307,7 +314,7 @@ class TestNefNotify:
         assert rec["metrics"]["dlVol"] == 52428800
         assert rec["metrics"]["commDur"] == 900
 
-    def test_no_ue_identifier_drops_record(self, client_with_sub, mock_kafka_bridge):
+    def test_no_ue_identifier_drops_record(self, client_with_sub, mock_js):
         """PERF_DATA without ueIpAddr and no context tags → record dropped."""
         payload = {
             "notifId": NOTIF_ID,
@@ -333,9 +340,9 @@ class TestNefNotify:
         }
         response = client_with_sub.post("/nef/notify", json=payload)
         assert response.status_code == 204
-        mock_kafka_bridge.produce.assert_not_called()
+        mock_js.publish.assert_not_awaited()
 
-    def test_unsupported_event_type_skipped(self, client_with_sub, mock_kafka_bridge):
+    def test_unsupported_event_type_skipped(self, client_with_sub, mock_js):
         payload = {
             "notifId": NOTIF_ID,
             "eventNotifs": [{
@@ -346,9 +353,9 @@ class TestNefNotify:
         }
         response = client_with_sub.post("/nef/notify", json=payload)
         assert response.status_code == 204
-        mock_kafka_bridge.produce.assert_not_called()
+        mock_js.publish.assert_not_awaited()
 
-    def test_kafka_unavailable(self, client_with_sub, mock_kafka_bridge):
+    def test_nats_unavailable(self, client_with_sub, mock_js):
         payload = {
             "notifId": NOTIF_ID,
             "eventNotifs": [{
@@ -361,13 +368,13 @@ class TestNefNotify:
                 }],
             }],
         }
-        with patch("receiver.kafka_bridge", None):
+        with patch("receiver.js", None):
             response = client_with_sub.post("/nef/notify", json=payload)
         assert response.status_code == 204
-        mock_kafka_bridge.produce.assert_not_called()
+        mock_js.publish.assert_not_awaited()
 
-    def test_multi_event_batch(self, client_with_sub, mock_kafka_bridge):
-        """Both PERF_DATA and UE_MOBILITY in one notification → single Kafka batch."""
+    def test_multi_event_batch(self, client_with_sub, mock_js):
+        """Both PERF_DATA and UE_MOBILITY in one notification → single published batch."""
         payload = {
             "notifId": NOTIF_ID,
             "eventNotifs": [
@@ -392,34 +399,15 @@ class TestNefNotify:
         }
         response = client_with_sub.post("/nef/notify", json=payload)
         assert response.status_code == 204
-        mock_kafka_bridge.produce.assert_called_once()
-        batch = json.loads(mock_kafka_bridge.produce.call_args[0][1])
+        mock_js.publish.assert_awaited_once()
+        batch = json.loads(mock_js.publish.call_args[0][1])
         assert len(batch) == 2
         events = {r["event"] for r in batch}
         assert events == {"PERF_DATA", "UE_MOBILITY"}
 
-    def test_kafka_produce_returns_false(self, client_with_sub, mock_kafka_bridge):
-        """produce() returning False → no exception, 204 still returned."""
-        mock_kafka_bridge.produce.return_value = False
-        payload = {
-            "notifId": NOTIF_ID,
-            "eventNotifs": [{
-                "event": "PERF_DATA",
-                "timeStamp": "2026-04-20T10:15:00Z",
-                "perfDataInfos": [{
-                    "ueIpAddr": {"ipv4Addr": "10.0.1.10"},
-                    "timeStamp": "2026-04-20T10:15:00Z",
-                    "perfData": {"pdb": 10},
-                }],
-            }],
-        }
-        response = client_with_sub.post("/nef/notify", json=payload)
-        assert response.status_code == 204
-        mock_kafka_bridge.produce.assert_called_once()
-
-    def test_kafka_produce_raises(self, client_with_sub, mock_kafka_bridge):
-        """produce() raising → no exception, 204 still returned."""
-        mock_kafka_bridge.produce.side_effect = RuntimeError("broker down")
+    def test_nats_publish_raises(self, client_with_sub, mock_js):
+        """publish() raising → no exception, 204 still returned."""
+        mock_js.publish.side_effect = RuntimeError("broker down")
         payload = {
             "notifId": NOTIF_ID,
             "eventNotifs": [{
@@ -435,7 +423,7 @@ class TestNefNotify:
         response = client_with_sub.post("/nef/notify", json=payload)
         assert response.status_code == 204
 
-    def test_ue_mobility_empty_trajs(self, client_with_sub, mock_kafka_bridge):
+    def test_ue_mobility_empty_trajs(self, client_with_sub, mock_js):
         """UE_MOBILITY with empty ueTrajs → record still produced with empty trajectory."""
         payload = {
             "notifId": NOTIF_ID,
@@ -450,11 +438,11 @@ class TestNefNotify:
         }
         response = client_with_sub.post("/nef/notify", json=payload)
         assert response.status_code == 204
-        mock_kafka_bridge.produce.assert_called_once()
-        batch = json.loads(mock_kafka_bridge.produce.call_args[0][1])
+        mock_js.publish.assert_awaited_once()
+        batch = json.loads(mock_js.publish.call_args[0][1])
         assert batch[0]["metrics"]["trajectory"] == []
 
-    def test_perf_data_context_tags_only(self, client_with_sub, mock_kafka_bridge):
+    def test_perf_data_context_tags_only(self, client_with_sub, mock_js):
         """PERF_DATA without ueIpAddr but with snssai context → record produced."""
         payload = {
             "notifId": NOTIF_ID,
@@ -469,8 +457,8 @@ class TestNefNotify:
         }
         response = client_with_sub.post("/nef/notify", json=payload)
         assert response.status_code == 204
-        mock_kafka_bridge.produce.assert_called_once()
-        batch = json.loads(mock_kafka_bridge.produce.call_args[0][1])
+        mock_js.publish.assert_awaited_once()
+        batch = json.loads(mock_js.publish.call_args[0][1])
         rec = batch[0]
         assert rec["tags"]["snssai_sst"] == 1
         assert "ueIpv4Addr" not in rec["tags"]

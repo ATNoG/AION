@@ -1,14 +1,14 @@
 # Data Storage Service
 
-Consumes network data and decisions from Kafka and stores them in InfluxDB and ClickHouse, exposing REST APIs for querying.
+Consumes network data and decisions from NATS JetStream and stores them in InfluxDB and ClickHouse, exposing REST APIs for querying.
 
 ## How It Works
 
-1. Subscribes to Kafka topics: `network.data.ingested`, `network.data.processed`, `network.decisions`
+1. Subscribes to NATS JetStream subjects: `aion.raw`, `aion.processed`, `aion.decisions`
 2. Routes each message to the appropriate database:
-   - `network.data.ingested` → **InfluxDB** (raw time-series metrics)
-   - `network.data.processed` → **ClickHouse** (aggregated analytics)
-   - `network.decisions` → **ClickHouse** (compressed decision data)
+   - `aion.raw` → **InfluxDB** (raw time-series metrics)
+   - `aion.processed` → **ClickHouse** (aggregated analytics)
+   - `aion.decisions` → **ClickHouse** (compressed decision data)
 3. Exposes REST API for querying stored data
 
 ## Databases
@@ -60,8 +60,8 @@ To decompress: base64-decode `compressed_data`, then gzip-decompress.
 
 | Variable | Default | Description |
 |---|---|---|
-| `KAFKA_HOST` | `kafka` | Kafka broker hostname |
-| `KAFKA_PORT` | `9092` | Kafka broker port |
+| `NATS_URL` | `nats://nats:4222` | NATS server URL |
+| `NATS_DURABLE` | `data-storage` | Durable consumer name (replicas share work) |
 | `INFLUX_URL` | `http://influxdb:8086` | InfluxDB URL |
 | `INFLUX_TOKEN` | — | InfluxDB auth token |
 | `INFLUX_ORG` | — | InfluxDB organization |

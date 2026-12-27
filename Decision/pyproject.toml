@@ -8,7 +8,8 @@ dependencies = [
     "uvicorn==0.34.0",
     "sqlmodel==0.0.32",
     "pydantic-settings==2.7.1",
-    "confluent-kafka==2.13.0",
+    "nats-py==2.11.0",
+    "aion-broker",
     "pygments>=2.20.0",
     "httpx==0.28.1",
     "PyJWT[crypto]>=2.8.0",
@@ -20,3 +21,7 @@ dev = [
     "pytest",
     "pytest-asyncio"
 ]
+
+[tool.uv.sources]
+# shared NATS consumer loop; Docker gets it via the `broker` build context
+aion-broker = { path = "../packages/broker", editable = true }
