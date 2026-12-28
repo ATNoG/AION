@@ -181,7 +181,11 @@ async def _monitoring_loop() -> None:
         db = SessionLocal()
         try:
             svc = _build_performance_service(db)
-            fields = svc.get_monitored_fields()
+            # Entries are "EVENT:field". Scores, retraining and the API only use
+            # the field, so a field shared by several events is checked once.
+            fields = list(
+                dict.fromkeys(f.split(":", 1)[1] for f in svc.get_monitored_fields())
+            )
 
             if not fields:
                 logger.debug("Auto-monitor: no monitored fields found, skipping cycle")
@@ -189,15 +193,14 @@ async def _monitoring_loop() -> None:
 
             logger.info("Auto-monitor: checking %d field(s): %s", len(fields), fields)
 
-            for field in fields:
-                event_type, field_name = field.split(":", 1)
-                state = get_field_state(field)
+            for field_name in fields:
+                state = get_field_state(field_name)
 
                 # RETRAINING: wait for all queued jobs to reach a terminal state
                 if state == "retraining":
                     from src.db.training_job import TrainingJobDB
 
-                    jobs = [db.get(TrainingJobDB, jid) for jid in get_field_jobs(field)]
+                    jobs = [db.get(TrainingJobDB, jid) for jid in get_field_jobs(field_name)]
                     active = [
                         j for j in jobs if j and j.status in ("queued", "running")
                     ]
@@ -223,7 +226,7 @@ async def _monitoring_loop() -> None:
                         )
 
                     if completed:
-                        set_field_state(field, "evaluating")
+                        set_field_state(field_name, "evaluating")
                         logger.info(
                             "----- [RETRAINING] '%s' - all done (%d completed, %d failed) → moving to EVALUATING",
                             field_name,
@@ -245,8 +248,8 @@ async def _monitoring_loop() -> None:
                             f"Retraining failed for '{field_name}': all jobs failed.",
                             AlertLevel.WARNING,
                         )
-                        set_field_state(field, "monitoring")
-                        clear_field_jobs(field)
+                        set_field_state(field_name, "monitoring")
+                        clear_field_jobs(field_name)
 
                 # EVALUATING: re-elect a best model then return to monitoring
                 elif state == "evaluating":
@@ -257,6 +260,7 @@ async def _monitoring_loop() -> None:
                         best = svc.get_best_model(field_name)
                         metric = best.metric if best and best.metric else "rmse"
                         result = await svc.evaluate_field(field_name, metric)
+                        set_last_checked(field_name, datetime.now(tz=timezone.utc))
                         best_score = next(
                             (m.score for m in result.models if m.is_best), float("nan")
                         )
@@ -290,8 +294,8 @@ async def _monitoring_loop() -> None:
                             e,
                         )
                     finally:
-                        set_field_state(field, "monitoring")
-                        clear_field_jobs(field)
+                        set_field_state(field_name, "monitoring")
+                        clear_field_jobs(field_name)
                         logger.info("----- [MONITORING] '%s' - resumed", field_name)
 
                 # MONITORING: score the best model; trigger retraining on degradation
@@ -345,8 +349,8 @@ async def _monitoring_loop() -> None:
                             )
 
                             if job_ids:
-                                set_field_state(field, "retraining")
-                                set_field_jobs(field, job_ids)
+                                set_field_state(field_name, "retraining")
+                                set_field_jobs(field_name, job_ids)
                                 logger.info(
                                     "----- [RETRAINING] '%s' - %d job(s) queued",
                                     field_name,
@@ -358,7 +362,6 @@ async def _monitoring_loop() -> None:
                                     field_name,
                                 )
                         else:
-                            set_last_checked(field, datetime.now(tz=timezone.utc))
                             logger.info(
                                 "----- [MONITORING] '%s' - OK  %s=%.4f  baseline=%.4f",
                                 field_name,
@@ -366,6 +369,7 @@ async def _monitoring_loop() -> None:
                                 result.score,
                                 baseline if baseline is not None else float("nan"),
                             )
+                        set_last_checked(field_name, datetime.now(tz=timezone.utc))
                     except Exception as e:
                         logger.error("----- [MONITORING] '%s' - error: %s", field_name, e)
         finally:
