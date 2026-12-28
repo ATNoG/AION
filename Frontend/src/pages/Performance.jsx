@@ -1,4 +1,5 @@
 import { authFetch } from '../lib/authFetch.js';
+import { getUserMessage, toApiError } from '../lib/apiError.js';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import SearchableDropdown from '../components/SearchableDropdown';
 import { Line } from 'react-chartjs-2';
@@ -42,9 +43,9 @@ const TIME_WINDOWS = [
 
 const StateBadge = ({ state }) => {
   const cfg = {
-    MONITORING: { cls: 'bg-green-200 text-green-900', label: 'Monitoring' },
-    EVALUATING: { cls: 'bg-yellow-200 text-yellow-900 animate-pulse', label: 'Evaluating…' },
-    RETRAINING: { cls: 'bg-blue-200 text-blue-900 animate-pulse', label: 'Retraining' },
+    monitoring: { cls: 'bg-green-200 text-green-900', label: 'Monitoring' },
+    evaluating: { cls: 'bg-yellow-200 text-yellow-900 animate-pulse', label: 'Evaluating…' },
+    retraining: { cls: 'bg-blue-200 text-blue-900 animate-pulse', label: 'Retraining' },
   }[state] ?? { cls: 'bg-gray-200 text-gray-700', label: state ?? 'Unknown' };
   return (
     <span className={`px-2.5 py-1 rounded-full text-xs font-bold tracking-wide ${cfg.cls}`}>
@@ -285,15 +286,11 @@ const Performance = () => {
         `${mlUrl}/v1/performance/${encodeURIComponent(activeField)}/evaluate?metric=${encodeURIComponent(metric)}`,
         { method: 'POST' }
       );
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        showActionMsg('error', err.detail ?? `Evaluate failed (HTTP ${res.status})`);
-      } else {
-        showActionMsg('success', 'Evaluation triggered successfully.');
-        await Promise.all([fetchBest(activeField), fetchHistory(activeField)]);
-      }
+      if (!res.ok) throw await toApiError(res);
+      showActionMsg('success', 'Evaluation triggered successfully.');
+      await Promise.all([fetchBest(activeField), fetchHistory(activeField)]);
     } catch (e) {
-      showActionMsg('error', e.message);
+      showActionMsg('error', `Could not evaluate. ${getUserMessage(e)}`);
     } finally {
       setActionLoading(null);
       fetchStatus(activeField);
@@ -307,15 +304,11 @@ const Performance = () => {
         `${mlUrl}/v1/performance/${encodeURIComponent(activeField)}/monitor`,
         { method: 'POST' }
       );
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        showActionMsg('error', err.detail ?? `Monitor failed (HTTP ${res.status})`);
-      } else {
-        showActionMsg('success', 'Monitor check triggered.');
-        await fetchStatus(activeField);
-      }
+      if (!res.ok) throw await toApiError(res);
+      showActionMsg('success', 'Monitor check triggered.');
+      await fetchStatus(activeField);
     } catch (e) {
-      showActionMsg('error', e.message);
+      showActionMsg('error', `Could not run the check. ${getUserMessage(e)}`);
     } finally {
       setActionLoading(null);
     }
@@ -544,7 +537,7 @@ const Performance = () => {
                   )}
                 </span>
               )}
-              {status.state === 'RETRAINING' && status.active_job_ids?.length > 0 && (
+              {status.state === 'retraining' && status.active_job_ids?.length > 0 && (
                 <div className="flex items-center gap-1.5">
                   {status.active_job_ids.map(jobId => {
                     const job = activeJobs[jobId];
