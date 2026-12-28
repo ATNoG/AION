@@ -12,6 +12,7 @@ from mlflow.tracking import MlflowClient
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from src.core.exceptions import TrainingCancelled
 from src.db.anomaly_model_config import AnomalyModelConfigDB
 from src.db.anomaly_training_job import AnomalyTrainingJobDB
 from src.models.autoencoder import Autoencoder
@@ -179,27 +180,34 @@ class AnomalyTrainingService:
                     config_db=config_db,
                 )
 
-                job.status = TrainingJobStatus.COMPLETED
-                job.completed_at = datetime.now()
-                self.db.commit()
-                logger.info(
-                    f"Anomaly job {job_id}: Training completed with run {run_id}"
-                )
+                # Mark job as completed (only if not cancelled)
+                job = self.get_job(job_id)
+                if job and job.status != TrainingJobStatus.CANCELLED:
+                    job.status = TrainingJobStatus.COMPLETED
+                    job.completed_at = datetime.now()
+                    self.db.commit()
+                    logger.info(
+                        f"Anomaly job {job_id}: Training completed with run {run_id}"
+                    )
 
             finally:
                 self._release_training_lock(job.model_id)
 
+        except TrainingCancelled:
+            logger.info(f"Anomaly job {job_id}: Training interrupted by cancellation")
         except Exception as e:
             logger.error(f"Anomaly job {job_id}: Training failed: {e}")
             job = self.get_job(job_id)
-            if job:
+            # Don't overwrite the status if the job was cancelled in the meantime
+            if job and job.status != TrainingJobStatus.CANCELLED:
                 job.status = TrainingJobStatus.FAILED
                 job.error_message = str(e)
                 job.completed_at = datetime.now()
                 self.db.commit()
 
     def get_job(self, job_id: str) -> AnomalyTrainingJobDB | None:
-        return self.db.get(AnomalyTrainingJobDB, job_id)
+        """Get training job by ID, always reading its current state from the database."""
+        return self.db.get(AnomalyTrainingJobDB, job_id, populate_existing=True)
 
     def list_jobs(
         self, model_id: str | None = None, status: str | None = None
@@ -246,8 +254,21 @@ class AnomalyTrainingService:
         if job.status not in [TrainingJobStatus.QUEUED, TrainingJobStatus.RUNNING]:
             raise ValueError(f"Anomaly job {job_id} is not in a cancellable state")
 
-        job.status = TrainingJobStatus.CANCELLED
-        job.completed_at = datetime.now()
+        # Atomic, so a worker cannot start the job between the check and the update
+        never_started = (
+            self.db.execute(
+                update(AnomalyTrainingJobDB)
+                .where(AnomalyTrainingJobDB.job_id == job_id)
+                .where(AnomalyTrainingJobDB.status == TrainingJobStatus.QUEUED)
+                .values(
+                    status=TrainingJobStatus.CANCELLED, completed_at=datetime.now()
+                )
+            ).rowcount
+            > 0
+        )
+        if not never_started:
+            job.status = TrainingJobStatus.CANCELLED
+            job.completed_at = datetime.now()
         self.db.commit()
         logger.info(f"Anomaly job {job_id} marked as cancelled")
 
@@ -268,6 +289,9 @@ class AnomalyTrainingService:
                 logger.error(f"Failed to delete K8s job for {job_id}: {e}")
             finally:
                 self._release_training_lock(job.model_id)
+        elif never_started:
+            # The worker skips cancelled jobs without releasing the lock
+            self._release_training_lock(job.model_id)
         # else: thread pool worker releases the lock via execute_training's finally block
 
     # ── Internal helpers ──────────────────────────────────────────────
@@ -451,7 +475,7 @@ class AnomalyTrainingService:
                 mlflow.log_metric("training_loss", loss, step=epoch)
                 current_job = self.get_job(job_id)
                 if current_job and current_job.status == TrainingJobStatus.CANCELLED:
-                    raise InterruptedError("Training cancelled by user")
+                    raise TrainingCancelled
 
             final_loss = ae.train(
                 X_scaled,
