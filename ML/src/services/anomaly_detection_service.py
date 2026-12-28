@@ -301,19 +301,22 @@ class AnomalyDetectionService:
         n_samples: int = 200,
     ) -> list[AnomalyLocalExplanation]:
         """Fit KernelSHAP once, explain all anomalous windows. Runs synchronously in thread pool."""
-        from alibi.explainers import KernelShap
+        import shap
 
         def predict_fn(X: np.ndarray) -> np.ndarray:
             return ae.score(X)
 
-        explainer = KernelShap(predict_fn, feature_names=input_fields)
-        explainer.fit(X_background)
+        # Fit once, explain each anomalous window against the same background.
+        explainer = shap.KernelExplainer(predict_fn, X_background)
+        expected_value = float(np.ravel(explainer.expected_value)[0])
 
         results = []
         for x, ts, err in zip(X_anomalous, timestamps, errors):
-            explanation = explainer.explain(x[np.newaxis], nsamples=n_samples)
-            shap_values = explanation.data["shap_values"][0][0]
-            expected_value = float(explanation.data["expected_value"][0])
+            # l1_reg=False: keep every input field (see explainability.kernel_shap)
+            shap_values = np.asarray(
+                explainer.shap_values(x[np.newaxis], nsamples=n_samples, l1_reg=False, silent=True),
+                dtype=float,
+            ).reshape(-1)
             attributions = {
                 name: round(float(v), 6)
                 for name, v in zip(input_fields, shap_values)
@@ -337,7 +340,7 @@ class AnomalyDetectionService:
         self, model_id: str, n_repeats: int = 2
     ) -> AnomalyFeatureImportanceResponse:
         """Compute permutation importance using training-time background artifact."""
-        from alibi.explainers import PermutationImportance
+        from src.services.explainability import permutation_importance
 
         config_db = self.anomaly_config_service.get_config(model_id)
         if config_db is None or config_db.threshold_value is None:
@@ -353,29 +356,26 @@ class AnomalyDetectionService:
             return ae.score(X)
 
         def scorer(y_true, y_pred):
+            # Higher = better: lower mean reconstruction error. y_true is a dummy.
             return -float(np.mean(y_pred))
 
-        scorer.__name__ = "reconstruction_error"
         y_dummy = np.zeros(len(X_background))
 
-        def _run_importance() -> object:
-            explainer = PermutationImportance(
-                predictor=predict_fn,
-                score_fns=scorer,
-                feature_names=config_db.input_fields,
-            )
-            return explainer.explain(X_background, y_dummy, n_repeats=n_repeats, kind="difference")
-
-        explanation = await asyncio.to_thread(_run_importance)
-
-        f_names = explanation.data["feature_names"]
-        f_importance = explanation.data["feature_importance"][0]
+        raw = await asyncio.to_thread(
+            permutation_importance,
+            predict_fn,
+            X_background,
+            y_dummy,
+            scorer,
+            config_db.input_fields,
+            n_repeats,
+        )
         importances = {
-            f_names[i]: AnomalyFeatureImportanceValue(
-                mean=round(float(f_importance[i]["mean"]), 6),
-                std=round(float(f_importance[i]["std"]), 6),
+            name: AnomalyFeatureImportanceValue(
+                mean=round(v["mean"], 6),
+                std=round(v["std"], 6),
             )
-            for i in range(len(f_names))
+            for name, v in raw.items()
         }
 
         ranked = sorted(importances.items(), key=lambda x: x[1].mean, reverse=True)

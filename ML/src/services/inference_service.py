@@ -471,8 +471,7 @@ class InferenceService:
         n_samples: int = 200,
     ) -> LocalExplanationResponse:
         """Explain a single prediction using KernelSHAP with training-time background."""
-        from alibi.explainers import KernelShap
-
+        from src.services.explainability import kernel_shap
         from src.services.performance_service import _SequenceIndexBridge
 
         client = mlflow.tracking.MlflowClient()
@@ -497,12 +496,9 @@ class InferenceService:
         x_instance_2d = np.array([[0.0] * n_fields])  # index 0 = target
         background_2d = bridge.encode(n_fields)[1:]  # indices 1..N = training cells
 
-        explainer = KernelShap(predict_fn, feature_names=config.input_fields)
-        explainer.fit(background_2d)
-        explanation = explainer.explain(x_instance_2d, nsamples=n_samples)
-
-        shap_values = explanation.data["shap_values"][0][0]
-        expected_value = float(explanation.data["expected_value"][0])
+        shap_values, expected_value = kernel_shap(
+            predict_fn, background_2d, x_instance_2d, n_samples=n_samples
+        )
 
         attributions = {
             name: round(float(v), 6)

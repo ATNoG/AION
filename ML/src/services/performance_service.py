@@ -64,11 +64,10 @@ def _importance_at_key(field_name: str) -> str:
     return f"importance_at:{field_name}"
 
 
-def _make_alibi_scorer(metric: str, score_fn):
+def _make_importance_scorer(metric: str, score_fn):
     """
-    Wrap _compute_score into an alibi-compatible scorer (higher = better).
-    Error metrics (rmse, mae, mape) are negated so alibi's convention holds.
-    Sets __name__ = metric so alibi keys the result dict by metric name.
+    Wrap _compute_score into a permutation-importance scorer (higher = better).
+    Error metrics (rmse, mae, mape) are negated so that convention holds.
     """
 
     def scorer(y_true, y_pred):
@@ -734,7 +733,7 @@ class PerformanceService:
         n_repeats: int = 5,
     ) -> dict[str, float] | None:
         """Compute permutation importance grouped by slice context."""
-        from alibi.explainers import PermutationImportance
+        from src.services.explainability import permutation_importance
 
         min_windows = config.lookback_steps + config.forecast_steps
         fetch_secs = max(min_windows * config.window_duration_seconds, 86400)
@@ -804,22 +803,13 @@ class PerformanceService:
             preds = sync_safe_predict(config.architecture, model_uri, config, X_3d)
             return preds[:, field_idx::num_out].mean(axis=1)
 
-        scorer = _make_alibi_scorer(metric, self._compute_score)
-        explainer = PermutationImportance(
-            predictor=predict_fn, score_fns=scorer, feature_names=config.input_fields
+        scorer = _make_importance_scorer(metric, self._compute_score)
+        raw = permutation_importance(
+            predict_fn, X_2d, y_1d, scorer, config.input_fields, n_repeats=n_repeats
         )
-        explanation = explainer.explain(
-            X_2d, y_1d, n_repeats=n_repeats, kind="difference"
-        )
-
-        f_names = explanation.data["feature_names"]
-        f_importance = explanation.data["feature_importance"][0]
         importances = {
-            f_names[i]: {
-                "mean": round(float(f_importance[i]["mean"]), 6),
-                "std": round(float(f_importance[i]["std"]), 6),
-            }
-            for i in range(len(f_names))
+            name: {"mean": round(v["mean"], 6), "std": round(v["std"], 6)}
+            for name, v in raw.items()
         }
 
         ranked = sorted(importances.items(), key=lambda x: x[1]["mean"], reverse=True)
