@@ -6,6 +6,7 @@
 
 uv run bench.py old     start the old stack, load the data, measure, remove the stack
 uv run bench.py new     same for the new stack, with Data-Storage/src as it is in this checkout
+                        and one ClickHouse without Keeper, because the old stack has only one
 uv run bench.py old training   only time a training read: every slice, one day, all pages
 uv run bench.py plot    draw the charts from the CSV files
 """
@@ -17,6 +18,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import statistics
 import subprocess
@@ -61,7 +63,7 @@ MODES = ("range", "all")
 LIVE_SECONDS = int(os.getenv("LIVE_SECONDS", "300"))
 LIVE_RECORDS_PER_SECOND = 1000
 
-API_PORT, CH_PORTS, NATS_PORT, NATS_HTTP_PORT = 18000, (18123, 18124), 14222, 18222
+API_PORT, CH_PORT, NATS_PORT, NATS_HTTP_PORT = 18000, 18123, 14222, 18222
 PASSWORD = "bench"
 ENV = {
     "CLICKHOUSE_DB": "analytics", "CLICKHOUSE_USER": "bench", "CLICKHOUSE_PASSWORD": PASSWORD,
@@ -98,6 +100,7 @@ def prepare(deploy):
         if deploy == "new":
             diff = sh("git", "diff", COMMITS["new"], "--", "Data-Storage/src", cwd=repo, capture_output=True).stdout
             sh("patch", "-p1", "-d", str(src), input=diff, capture_output=True)
+            remove_replication(src / "Data-Storage")
 
     project = f"aion-bench-{deploy}"
     merged = {"name": project, "services": {}, "volumes": {}}
@@ -111,20 +114,36 @@ def prepare(deploy):
         merged["volumes"] |= config.get("volumes", {})
         merged["services"] |= {k: v for k, v in config["services"].items() if keep is None or k in keep}
 
-    ports = {"data-storage": [f"127.0.0.1:{API_PORT}:8000"], "clickhouse": [f"127.0.0.1:{CH_PORTS[0]}:8123"],
-             "clickhouse-2": [f"127.0.0.1:{CH_PORTS[1]}:8123"],
+    if deploy == "new":
+        for name in ("clickhouse-keeper", "clickhouse-2"):
+            del merged["services"][name]
+        del merged["services"]["clickhouse"]["depends_on"]
+
+    ports = {"data-storage": [f"127.0.0.1:{API_PORT}:8000"], "clickhouse": [f"127.0.0.1:{CH_PORT}:8123"],
              "nats": [f"127.0.0.1:{NATS_PORT}:4222", f"127.0.0.1:{NATS_HTTP_PORT}:8222"]}
     for name, service in merged["services"].items():
         service.pop("container_name", None)
         service.pop("ports", None)
         if name in ports:
             service["ports"] = ports[name]
-        if name in ("clickhouse", "clickhouse-2", "data-storage", "processor1"):
+        if name in ("clickhouse", "data-storage", "processor1"):
             service.setdefault("depends_on", {})["nats-init"] = {"condition": "service_completed_successfully"}
     merged["networks"] = {"nwdaf-network": {"name": project}}
     path = WORK / f"{deploy}.json"
     path.write_text(json.dumps(merged))
     return ["docker", "compose", "-f", str(path)]
+
+
+def remove_replication(storage):
+    """Same tables without Replicated engines, which need Keeper."""
+    for file in (storage / "sql").iterdir():
+        text = re.sub(r"Replicated(\w*MergeTree)\('[^']*', '\{server_uuid\}'(?:, )?", r"\1(", file.read_text())
+        assert "Replicated" not in text, file
+        file.write_text(text)
+    (storage / "sql/04_catch_up.sh").unlink()
+    dockerfile = storage / "docker/Dockerfile.clickhouse"
+    lines = dockerfile.read_text().splitlines(keepends=True)
+    dockerfile.write_text("".join(line for line in lines if "replication.xml" not in line))
 
 
 def check_nothing_else_runs():
@@ -137,8 +156,8 @@ def check_nothing_else_runs():
         sys.exit(f"stop these containers first: {others}")
 
 
-def client(port=CH_PORTS[0]):
-    return clickhouse_connect.get_client(host="127.0.0.1", port=port, username="bench", password=PASSWORD,
+def client():
+    return clickhouse_connect.get_client(host="127.0.0.1", port=CH_PORT, username="bench", password=PASSWORD,
                                          send_receive_timeout=1800, autogenerate_session_id=False)
 
 
@@ -215,34 +234,30 @@ def run(coroutine):
 
 
 def load(deploy):
-    nodes = [client(p) for p in (CH_PORTS if deploy != "old" else CH_PORTS[:1])]
-    if deploy != "old":
-        for node in nodes:
-            node.command("SYSTEM STOP VIEW analytics.blocks_10s_mv")
+    ch = client()
+    if deploy == "new":
+        ch.command("SYSTEM STOP VIEW analytics.blocks_10s_mv")
     with ProcessPoolExecutor(10) as pool:
         total = sum(pool.map(load_raw if deploy != "old" else load_processed, GROUPS))
     log(f"{total:,} records loaded")
 
     if deploy != "old":
-        nodes[0].command("SYSTEM START VIEW analytics.blocks_10s_mv")
-        nodes[0].command("SYSTEM REFRESH VIEW analytics.blocks_10s_mv")
-        nodes[0].command("SYSTEM WAIT VIEW analytics.blocks_10s_mv")
-        nodes[1].command("SYSTEM SYNC REPLICA analytics.blocks_10s")
-        nodes[1].command("SYSTEM START VIEW analytics.blocks_10s_mv")
+        ch.command("SYSTEM START VIEW analytics.blocks_10s_mv")
+        ch.command("SYSTEM REFRESH VIEW analytics.blocks_10s_mv")
+        ch.command("SYSTEM WAIT VIEW analytics.blocks_10s_mv")
 
     table = "blocks_10s" if deploy != "old" else "processed"
     quiet = 0
     while quiet < 5:
-        busy = sum(n.query("SELECT count() FROM system.merges").result_rows[0][0] for n in nodes)
+        busy = ch.query("SELECT count() FROM system.merges").result_rows[0][0]
         quiet = 0 if busy else quiet + 1
         time.sleep(3)
     expected = len(GROUPS) * (DAYS * 8640 if deploy != "old" else (DAYS * 86400 - WINDOW) // STEP + 1)
-    for n in nodes:
-        rows = n.query(f"SELECT count() FROM analytics.{table}").result_rows[0][0]
-        parts = n.query(f"SELECT count() FROM system.parts WHERE active AND table = '{table}'").result_rows[0][0]
-        log(f"{table}: {rows:,} rows in {parts} parts")
-        if rows != expected:
-            sys.exit(f"expected {expected:,} rows")
+    rows = ch.query(f"SELECT count() FROM analytics.{table}").result_rows[0][0]
+    parts = ch.query(f"SELECT count() FROM system.parts WHERE active AND table = '{table}'").result_rows[0][0]
+    log(f"{table}: {rows:,} rows in {parts} parts")
+    if rows != expected:
+        sys.exit(f"expected {expected:,} rows")
 
 
 # ---- measure
@@ -401,7 +416,7 @@ def live(deploy):
             for c in stream.get("consumer_detail") or []:
                 log(f"{c['stream_name']}/{c['name']}: {c['num_pending']} waiting, {c['num_ack_pending']} not confirmed")
     table, total = ("blocks_10s", "sum(sample_count)") if deploy != "old" else ("processed", f"sum(sample_count) / {WINDOW // STEP}")
-    stored = client().query(f"SELECT {total} FROM analytics.{table} {'FINAL' if deploy == 'new' else ''} WHERE dnn = 'live'")
+    stored = client().query(f"SELECT {total} FROM analytics.{table} {'FINAL' if deploy != 'old' else ''} WHERE dnn = 'live'")
     log(f"live records in {table}: {stored.result_rows[0][0]:,.0f}")
 
 
@@ -456,8 +471,7 @@ def wait_for_api():
 COLORS = {"old": "#257de0", "new": "#f47230"}
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 COMPONENTS = {"Data-Processor": ["data-processor"], "Data-Storage": ["data-storage"],
-              "ClickHouse": ["clickhouse", "clickhouse-2"], "ClickHouse Keeper": ["clickhouse-keeper"],
-              "InfluxDB": ["influxdb"]}
+              "ClickHouse": ["clickhouse"], "InfluxDB": ["influxdb"]}
 COMPONENTS["Total"] = [name for names in COMPONENTS.values() for name in names]
 
 
