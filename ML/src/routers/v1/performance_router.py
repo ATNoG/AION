@@ -52,7 +52,9 @@ async def evaluate_field(
     keeping comparison fair. The metric is persisted so subsequent /monitor
     calls automatically use the same one. Defaults to RMSE.
     """
-    set_field_state(field_name, "evaluating")
+    # Automatic retraining keeps its own state until its jobs finish
+    if get_field_state(field_name) == "monitoring":
+        set_field_state(field_name, "evaluating")
     try:
         result = await performance_service.evaluate_field(field_name, metric.value)
         set_last_checked(field_name, datetime.now(tz=timezone.utc))
@@ -61,7 +63,8 @@ async def evaluate_field(
         logger.error(f"Evaluation failed for field '{field_name}': {e}")
         raise HTTPException(status_code=500, detail=str(e))
     finally:
-        set_field_state(field_name, "monitoring")
+        if get_field_state(field_name) == "evaluating":
+            set_field_state(field_name, "monitoring")
 
 
 @router.get("/{field_name}/best", response_model=ModelPerformance)
