@@ -55,31 +55,14 @@ class QueryCH:
 
     decisions = """
     SELECT
-        cell_id,
         id,
         timestamp,
         compression_method,
         compressed_data
-    FROM analytics.decisions
-    WHERE cell_id = {cell_id:Int32}
-      AND toUnixTimestamp(timestamp) >= {start_time:Int64}
-      AND toUnixTimestamp(timestamp) <= {end_time:Int64}
-    ORDER BY timestamp DESC
-    LIMIT {limit:Int32}
-    OFFSET {offset:Int32}
-    """
-
-    decisions_all = """
-    SELECT
-        cell_id,
-        id,
-        timestamp,
-        compression_method,
-        compressed_data
-    FROM analytics.decisions
-    WHERE toUnixTimestamp(timestamp) >= {start_time:Int64}
-      AND toUnixTimestamp(timestamp) <= {end_time:Int64}
-    ORDER BY timestamp DESC
+    FROM analytics.decisions FINAL
+    WHERE timestamp >= toDateTime64({start_time:Int64}, 3)
+      AND timestamp < toDateTime64({end_time:Int64} + 1, 3)
+    ORDER BY timestamp DESC, id
     LIMIT {limit:Int32}
     OFFSET {offset:Int32}
     """

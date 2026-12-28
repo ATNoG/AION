@@ -169,7 +169,6 @@ class ClickHouseService:
         self,
         start_time: int,
         end_time: int,
-        cell_id: int | None = None,
         offset: int = 0,
         limit: int = 100,
     ) -> list[dict]:
@@ -180,14 +179,8 @@ class ClickHouseService:
             "limit": limit,
         }
 
-        if cell_id is not None:
-            query = QueryCH.decisions
-            params["cell_id"] = cell_id
-        else:
-            query = QueryCH.decisions_all
-
         with self._get_client() as client:
-            result = client.query(query, parameters=params)
+            result = client.query(QueryCH.decisions, parameters=params)
 
         column_names = result.column_names
         return [dict(zip(column_names, row)) for row in result.result_rows]

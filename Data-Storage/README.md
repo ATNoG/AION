@@ -6,7 +6,7 @@ Read-only REST API over ClickHouse. This service does not consume from NATS.
 
 | Database | Port | Used For |
 |---|---|---|
-| ClickHouse | `8123` (HTTP), `9000` (TCP) | Raw records (`analytics.raw`) |
+| ClickHouse | `8123` (HTTP), `9000` (TCP) | Raw records, blocks and decisions |
 
 ClickHouse itself consumes `aion.raw` from NATS JetStream into `analytics.raw`. `sql/01_create_raw.sh`
 sets this up and runs on every start. Records are kept for `RAW_RETENTION_DAYS` (default 365).
@@ -16,6 +16,8 @@ NATS can deliver a message twice, so queries on `analytics.raw` must use `FINAL`
 
 `analytics.blocks_10s` holds 10 second aggregates of `raw`, refreshed every 10 seconds. Query it with `FINAL` too.
 Encrypted values are not aggregated. Blocks that contain encrypted records have `is_encrypted = true`.
+
+`sql/05_create_decisions.sh` does the same for `aion.decisions`, into `analytics.decisions` (365 days).
 
 ### Replication
 
@@ -63,7 +65,6 @@ Windows appear as soon as they end, and late records can still change them.
 |---|---|---|
 | `start_time` | yes | Unix timestamp (seconds) |
 | `end_time` | yes | Unix timestamp (seconds) |
-| `cell_id` | no | Filter by cell (omit for all cells) |
 | `offset` | no | Pagination offset (default: 0) |
 | `limit` | no | Max records (default: 100, max: 1000) |
 
@@ -71,8 +72,7 @@ Windows appear as soon as they end, and late records can still change them.
 ```json
 [
   {
-    "cell_id": 1,
-    "id": 1,
+    "id": 1234567890123456789,
     "timestamp": "2026-03-20T21:06:33.482000",
     "compression_method": "gzip",
     "compressed_data": "<base64-encoded gzip>"
