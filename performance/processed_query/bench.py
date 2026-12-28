@@ -458,6 +458,7 @@ INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 COMPONENTS = {"Data-Processor": ["data-processor"], "Data-Storage": ["data-storage"],
               "ClickHouse": ["clickhouse", "clickhouse-2"], "ClickHouse Keeper": ["clickhouse-keeper"],
               "InfluxDB": ["influxdb"]}
+COMPONENTS["Total"] = [name for names in COMPONENTS.values() for name in names]
 
 
 def style(ax, title, axis):
