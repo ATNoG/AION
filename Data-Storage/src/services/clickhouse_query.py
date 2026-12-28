@@ -49,6 +49,7 @@ class QueryCH:
     WHERE block_start >= toDateTime((SELECT min(window_end) FROM page) - {{window:UInt32}})
       AND block_start < toDateTime((SELECT max(window_end) FROM page))
       AND (window_end, snssai_sst, snssai_sd, dnn, event) IN (SELECT * FROM page)
+      /*filters*/
     GROUP BY window_end, snssai_sst, snssai_sd, dnn, event
     ORDER BY window_end DESC, snssai_sst, snssai_sd, dnn, event
     """
