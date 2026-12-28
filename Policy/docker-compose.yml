@@ -13,7 +13,6 @@ services:
       - DECISION_CACHE_TTL=${DECISION_CACHE_TTL:-60}
       - REQUIRE_REGISTRATION=${REQUIRE_REGISTRATION:-false}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - KAFKA_BOOTSTRAP_SERVERS=${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
     volumes:
       - ./configs:/app/configs
     networks:

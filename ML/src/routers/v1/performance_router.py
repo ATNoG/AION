@@ -196,7 +196,7 @@ async def trigger_model_importance(
     """
     Compute and store permutation importance for a specific model on demand.
 
-    Loads the model, fetches data, runs alibi PermutationImportance, stores results
+    Loads the model, fetches data, runs permutation importance, stores results
     as MLflow tags and returns the result. Use GET /importance to read cached results.
     """
     try:

@@ -25,7 +25,7 @@ const DEFAULT_AVAILABLE_COMPONENTS = [
   },
   { id: 'ml-service', name: 'ML Service', group: 'ML' },
   { id: 'decision', name: 'Decision Service', group: 'Decision' },
-  { id: 'kafka', name: 'Kafka', group: 'Messaging' },
+  { id: 'message-bus', name: 'Message Bus', group: 'Messaging' },
   { id: 'frontend', name: 'Frontend', group: 'UI' },
   { id: 'grafana', name: 'Grafana', group: 'Monitoring' },
   { id: 'mlflow-server', name: 'MLflow', group: 'ML' },

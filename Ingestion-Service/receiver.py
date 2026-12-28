@@ -301,7 +301,7 @@ manager = ConnectionManager()
 async def lifespan(app: FastAPI):
     global nc, js
 
-    nc = await nats.connect(NATS_URL)
+    nc = await nats.connect(NATS_URL, max_reconnect_attempts=-1)
     js = nc.jetstream()  # the RAW stream is provisioned by nats-init (Infra/nats/streams/RAW.json)
 
     if policy_client is not None:
@@ -478,7 +478,7 @@ async def nef_notify(request: Request):
             *(
                 policy_client.process_data(
                     source_id=POLICY_COMPONENT_ID,
-                    sink_id="nats",
+                    sink_id="message-bus",
                     data={**rec.get("tags", {}), **rec.get("metrics", {})},
                     action="write",
                 )
