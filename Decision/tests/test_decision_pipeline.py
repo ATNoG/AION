@@ -21,7 +21,9 @@ def test_publish_decision_goes_to_output_subject():
     )
     subject, payload = js.publish.call_args[0]
     assert subject == settings.NATS_OUTPUT_SUBJECT == "aion.decisions"
-    assert json.loads(payload)["compression"] == "gzip"
+    message = json.loads(payload)
+    assert message["compression"] == "gzip"
+    assert message["timestamp"] == "ts"
 
 
 def test_on_message_takes_raw_bytes_and_schedules_processing():

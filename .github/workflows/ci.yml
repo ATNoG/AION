@@ -48,28 +48,6 @@ jobs:
       - name: Run tests
         run: uv run --no-sync pytest ${{ matrix.tests }}
 
-  data-processor:
-    name: Python (Data-Processor)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: Data-Processor
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-          cache-suffix: Data-Processor
-      - name: Install dependencies
-        run: |
-          uv venv
-          uv pip install -r requirements.txt
-      - name: Run tests
-        run: .venv/bin/python -m pytest tests
-
   frontend:
     name: Frontend
     runs-on: ubuntu-24.04
@@ -112,7 +90,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [python, data-processor, frontend, compose]
+    needs: [python,  frontend, compose]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

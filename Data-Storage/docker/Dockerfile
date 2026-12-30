@@ -10,9 +10,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# aion-broker path dependency (../packages/broker from /app); compose passes it as the `broker` context
-COPY --from=broker . /packages/broker
-
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 

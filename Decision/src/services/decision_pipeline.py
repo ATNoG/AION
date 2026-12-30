@@ -121,7 +121,7 @@ class DecisionPipeline:
         }
 
         compressed = self._compress_data(decision_message)
-        message_json = json.dumps(compressed)
+        message_json = json.dumps({**compressed, "timestamp": timestamp})
 
         key = _tags_key(tags)
         try:

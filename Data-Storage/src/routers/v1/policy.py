@@ -4,7 +4,7 @@ Endpoints for policy service queries
 
 from fastapi import APIRouter, HTTPException, Query
 
-from src.services.databases import ClickHouse, Influx
+from src.services.databases import ClickHouse
 
 router = APIRouter()
 
@@ -12,17 +12,11 @@ router = APIRouter()
 @router.get("/fields")
 def get_available_fields():
     """
-    Get available fields from InfluxDB and ClickHouse.
+    Get available fields from ClickHouse.
 
     Returns:
-        Dictionary with 'influx' and 'clickhouse' field lists.
+        Dictionary with the 'clickhouse' field list.
     """
-    try:
-        influx_fields = Influx.service.get_fields()
-    except Exception as e:
-        influx_fields = []
-        print(f"Warning: Failed to get InfluxDB fields: {e}")
-
     try:
         clickhouse_metrics = ClickHouse.service.get_metric_keys()
     except Exception as e:
@@ -30,6 +24,5 @@ def get_available_fields():
         print(f"Warning: Failed to get ClickHouse metrics: {e}")
 
     return {
-        "influx": influx_fields,
         "clickhouse": clickhouse_metrics
     }

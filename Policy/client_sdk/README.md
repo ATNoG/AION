@@ -56,7 +56,7 @@ consumer = create_policy_consumer(
     group_id="my-consumer-group",
     topics=["network.data.ingested"],
     policy_service_url="http://policy-service:8000",
-    component_id="data-processor-60s",
+    component_id="data-storage",
     source_component="ingestion-service",
     enable_policy=True  # Set to False for policyless mode
 )

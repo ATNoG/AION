@@ -1,8 +1,6 @@
 import threading
 from src.configs.clickhouse_conf import ClickhouseConf
 from src.services.clickhouse import ClickHouseService
-from src.configs.influx_conf import InfluxConf
-from src.services.influx import InfluxService
 
 
 class _ServiceProperty:
@@ -35,24 +33,3 @@ class ClickHouse:
 
     # Class-level property - allows ClickHouse.service access
     service = _ServiceProperty(lambda: ClickHouse.get_service())
-
-
-class Influx:
-    """Singleton wrapper for InfluxDB service with lazy initialization."""
-    _instance = None
-    _lock = threading.Lock()
-    conf = InfluxConf()
-
-    @classmethod
-    def get_service(cls) -> InfluxService:
-        """Get the singleton InfluxDB service instance, initializing if needed."""
-        if cls._instance is None:
-            with cls._lock:
-                # Double-check locking pattern
-                if cls._instance is None:
-                    cls._instance = InfluxService()
-                    cls._instance.connect()
-        return cls._instance
-
-    # Class-level property - allows Influx.service access
-    service = _ServiceProperty(lambda: Influx.get_service())

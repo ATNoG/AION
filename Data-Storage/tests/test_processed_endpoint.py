@@ -36,7 +36,6 @@ def sample_row():
         "snssai_sd": "000001",
         "dnn": "internet",
         "event": "PERF_DATA",
-        "ue_tags": {},
         "thrputUl_mbps_mean": 11.5,
         "pdb_ms_mean": 25.0,
     }
@@ -173,24 +172,26 @@ class TestProcessedEndpoint:
         assert response.status_code == 200
         assert len(response.json()) == 5
 
-    def test_ue_tags_in_response(self, test_client, mock_clickhouse_service):
-        row = {
-            "window_start": datetime(2024, 1, 1, 12, 0, tzinfo=timezone.utc),
-            "window_end": datetime(2024, 1, 1, 12, 1, tzinfo=timezone.utc),
-            "window_duration_seconds": 60,
-            "sample_count": 5,
-            "snssai_sst": "1",
-            "snssai_sd": "000001",
-            "dnn": "internet",
-            "event": "PERF_DATA",
-            "ue_tags": {"ueIpv4Addr": "10.0.0.1"},
-        }
-        mock_clickhouse_service.query_processed.return_value = [row]
+    @pytest.mark.parametrize("requested, used", [(60, 60), (64, 60), (65, 70), (3, 10)])
+    def test_window_rounded_and_reported(self, test_client, mock_clickhouse_service, requested, used):
+        mock_clickhouse_service.query_processed.return_value = []
 
-        response = test_client.get("/api/v1/processed", params=REQUIRED_PARAMS)
+        response = test_client.get(
+            "/api/v1/processed",
+            params={**REQUIRED_PARAMS, "window_duration_seconds": requested},
+        )
 
         assert response.status_code == 200
-        assert response.json()[0]["ue_tags"] == {"ueIpv4Addr": "10.0.0.1"}
+        assert response.headers["X-Window-Duration-Seconds"] == str(used)
+        assert mock_clickhouse_service.query_processed.call_args[1]["window_duration_seconds"] == used
+
+    @pytest.mark.parametrize("window", [0, -60, 3601])
+    def test_window_out_of_range(self, test_client, mock_clickhouse_service, window):
+        response = test_client.get(
+            "/api/v1/processed",
+            params={**REQUIRED_PARAMS, "window_duration_seconds": window},
+        )
+        assert response.status_code == 422
 
 
 class TestFieldsEndpoint:

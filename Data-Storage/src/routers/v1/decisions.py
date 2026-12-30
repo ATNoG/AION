@@ -13,7 +13,6 @@ router = APIRouter()
 def get_decisions(
     start_time: int = Query(..., description="Start time (Unix timestamp in seconds)"),
     end_time: int = Query(..., description="End time (Unix timestamp in seconds)"),
-    cell_id: int | None = Query(None, description="Cell ID filter (optional)"),
     offset: int = Query(0, ge=0, description="Number of records to skip"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum number of records to return"),
 ):
@@ -21,7 +20,6 @@ def get_decisions(
     Query decision data with filters.
 
     Returns compressed decision data including:
-    - cell_id: Cell identifier
     - id: Decision record ID
     - timestamp: When the decision was made
     - compression_method: Compression algorithm used (e.g., "gzip")
@@ -36,7 +34,6 @@ def get_decisions(
         results = ClickHouse.service.query_decisions(
             start_time=start_time,
             end_time=end_time,
-            cell_id=cell_id,
             offset=offset,
             limit=limit,
         )

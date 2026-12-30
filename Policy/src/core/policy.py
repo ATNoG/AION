@@ -269,14 +269,14 @@ class PolicyEngine:
 
         Args:
             source_id: Source component ID
-            sink_id: Sink component ID (e.g., "data-storage:influx")
+            sink_id: Sink component ID (e.g., "data-storage:clickhouse")
             data_type: Type of data being accessed
             action: Action type (read, write, inference, etc.)
 
         Returns:
             AccessDecision with allowed status and reason
         """
-        # Extract the component_id from sink_id (e.g., "data-storage" from "data-storage:influx")
+        # Extract the component_id from sink_id (e.g., "data-storage" from "data-storage:clickhouse")
         # This is the actual registered user in Permit.io
         sink_component = sink_id.split(":")[0] if ":" in sink_id else sink_id
 
@@ -289,11 +289,11 @@ class PolicyEngine:
             # Determine which user to check:
             # - If source is a registered component, check if source can send to sink
             # - If source is not registered (e.g., infrastructure like Kafka), check sink permissions
-            # - If source has resource type (e.g., "data-storage:influx"), use base component for check
+            # - If source has resource type (e.g., "data-storage:clickhouse"), use base component for check
             user_to_check = source_id
             check_sink_permissions = False
 
-            # Extract base component from resource-typed source (e.g., "data-storage:influx" -> "data-storage")
+            # Extract base component from resource-typed source (e.g., "data-storage:clickhouse" -> "data-storage")
             source_component = source_id.split(":")[0] if ":" in source_id else source_id
 
             if source_component not in self.components:

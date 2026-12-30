@@ -183,7 +183,7 @@ def create_pykafbridge_policy_consumer(
         policy_consumer = create_pykafbridge_policy_consumer(
             pykafbridge=kafka_bridge,
             policy_service_url="http://policy-service:8000",
-            component_id="data-processor-60s",
+            component_id="data-storage",
             source_component="ingestion-service",
             enable_policy=True
         )
@@ -243,7 +243,7 @@ def bind_policy_to_topic(
             pykafbridge=kafka_bridge,
             topic="network.data.ingested",
             policy_service_url="http://policy-service:8000",
-            component_id="data-processor-60s",
+            component_id="data-storage",
             source_component="ingestion-service",
             enable_policy=True
         )
