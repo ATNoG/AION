@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS analytics.blocks_10s
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{database}/{table}', '{server_uuid}', sample_count)
 PARTITION BY toYYYYMM(block_start)
 ORDER BY (snssai_sst, snssai_sd, dnn, event, block_start)
-TTL block_start + INTERVAL 365 DAY;
+TTL block_start + INTERVAL 365 DAY
+SETTINGS index_granularity = 256;
 
 -- Recomputes every block that received records since 2 minutes before the last run, so late data is included
 CREATE MATERIALIZED VIEW IF NOT EXISTS analytics.blocks_10s_mv

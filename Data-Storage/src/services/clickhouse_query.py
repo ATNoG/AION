@@ -14,23 +14,31 @@ class QueryCH:
     )
     """
 
-    # Each block belongs to every window that fully contains it. `page` picks the requested
-    # windows without reading metrics, so only their blocks are aggregated.
+    # Position of a window in the result order, newest first
+    _key = "(-toInt64(window_end), snssai_sst, snssai_sd, dnn, event)"
+
+    # Each block belongs to every window that fully contains it. `page` is the first and last
+    # requested window, found without reading metrics, so only the blocks between them are aggregated.
+    # It is one scalar subquery because ClickHouse runs a CTE again for every reference.
     processed = f"""
-    WITH page AS
+    WITH
     (
-        SELECT window_end, snssai_sst, snssai_sd, dnn, event
-        FROM analytics.blocks_10s
-        ARRAY JOIN {_window_ends} AS window_end
-        WHERE block_start >= toDateTime({{start_time:UInt32}})
-          AND block_start < toDateTime({{end_time:UInt32}})
-          AND window_end >= {{start_time:UInt32}} + {{window:UInt32}}
-          AND window_end <= {{end_time:UInt32}}
-          /*filters*/
-        GROUP BY window_end, snssai_sst, snssai_sd, dnn, event
-        ORDER BY window_end DESC, snssai_sst, snssai_sd, dnn, event
-        LIMIT {{limit:UInt32}} OFFSET {{offset:UInt32}}
-    )
+        SELECT (min({_key}), max({_key}))
+        FROM
+        (
+            SELECT window_end, snssai_sst, snssai_sd, dnn, event
+            FROM analytics.blocks_10s
+            ARRAY JOIN {_window_ends} AS window_end
+            WHERE block_start >= toDateTime({{start_time:UInt32}})
+              AND block_start < toDateTime({{end_time:UInt32}})
+              AND window_end >= {{start_time:UInt32}} + {{window:UInt32}}
+              AND window_end <= {{end_time:UInt32}}
+              /*filters*/
+            GROUP BY window_end, snssai_sst, snssai_sd, dnn, event
+            ORDER BY window_end DESC, snssai_sst, snssai_sd, dnn, event
+            LIMIT {{limit:UInt32}} OFFSET {{offset:UInt32}}
+        )
+    ) AS page
     SELECT
         window_end,
         snssai_sst,
@@ -46,11 +54,12 @@ class QueryCH:
         max(is_encrypted) AS is_encrypted
     FROM analytics.blocks_10s FINAL
     ARRAY JOIN {_window_ends} AS window_end
-    WHERE block_start >= toDateTime((SELECT min(window_end) FROM page) - {{window:UInt32}})
-      AND block_start < toDateTime((SELECT max(window_end) FROM page))
-      AND (window_end, snssai_sst, snssai_sd, dnn, event) IN (SELECT * FROM page)
+    WHERE block_start >= toDateTime(-page.2.1 - {{window:UInt32}})
+      AND block_start < toDateTime(-page.1.1)
+      AND window_end BETWEEN -page.2.1 AND -page.1.1
       /*filters*/
     GROUP BY window_end, snssai_sst, snssai_sd, dnn, event
+    HAVING {_key} BETWEEN page.1 AND page.2
     ORDER BY window_end DESC, snssai_sst, snssai_sd, dnn, event
     """
 
