@@ -108,6 +108,8 @@ TRAIN_KUBE_NAMESPACE=nwdaf-ml
 TRAIN_KUBE_IMAGE=<your-container-registry>/pei-nwdaf-ml-trainer:latest
 ```
 
+> In production mode, also set `INTERNAL_BIND_IP` to an IP of the AION machine that the cluster can reach. Otherwise the training pods can't connect to MLflow, RustFS, Postgres and Keycloak.
+
 > Note: `TRAIN_KUBE_NAMESPACE` can be any namespace (e.g., `default`), but must match the namespace where the ServiceAccount was created in step 2.
 
 ### 5. Rebuild and restart

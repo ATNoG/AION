@@ -1,4 +1,6 @@
-# This override removes port mappings for production
+# Production override. Published on every interface: nginx, data-ingestion and
+# decision. The other ports are removed, or bound to INTERNAL_BIND_IP (this
+# machine only by default) so they stay reachable through an SSH tunnel.
 services:
   nginx:
     volumes:
@@ -15,25 +17,47 @@ services:
     ports: !reset []
   clickhouse:
     ports: !reset []
-  #  data-storage:
-  #    ports: !reset []
   mlservice:
     ports: !reset []
-  #  mlflow:
-  #    ports: !reset []
   policy-api:
     ports: !reset []
   permit:
     ports: !reset []
   frontend:
     ports: !reset []
-  # nginx ports are KEPT
-  #  postgres:
-  #    ports: !reset []
-  #  minio:
-  #    ports: !reset []
   processor1:
     ports: !reset []
+
+  # Training pods on k3s need these four: see INTERNAL_BIND_IP in .env.example
+  keycloak:
+    ports: !override
+      - "${INTERNAL_BIND_IP:-127.0.0.1}:${KEYCLOAK_PORT:-8080}:8080"
+  mlflow:
+    ports: !override
+      - "${INTERNAL_BIND_IP:-127.0.0.1}:${MLFLOW_PORT}:${MLFLOW_PORT}"
+  postgres:
+    ports: !override
+      - "${INTERNAL_BIND_IP:-127.0.0.1}:5432:5432"
+  rustfs:
+    ports: !override
+      - "${INTERNAL_BIND_IP:-127.0.0.1}:${RUSTFS_HOST_PORT}:9000"
+      - "${INTERNAL_BIND_IP:-127.0.0.1}:${RUSTFS_CONSOLE_HOST_PORT}:9001"
+
+  # Observability: Grafana gives every visitor admin rights
+  grafana:
+    ports: !override
+      - "127.0.0.1:3000:3000"
+  prometheus:
+    ports: !override
+      - "127.0.0.1:9009:9090"
+  loki:
+    ports: !override
+      - "127.0.0.1:3100:3100"
+  alloy:
+    ports: !override
+      - "127.0.0.1:12345:12345"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
 
 # vcnt: this will make k3s not reach postgres and company
 #networks:
