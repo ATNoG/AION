@@ -1,4 +1,5 @@
 import { authFetch } from '../lib/authFetch.js';
+import { getUserMessage, toApiError } from '../lib/apiError.js';
 import React, { useState, useEffect, useRef, useCallback, memo } from 'react';
 import { FaShieldAlt } from 'react-icons/fa';
 import FeatureImportanceChart from '../components/FeatureImportanceChart';
@@ -12,7 +13,7 @@ const Toast = ({ message, onClose }) => {
       ? 'bg-blue-50 border-blue-300 text-blue-900'
       : 'bg-red-50 border-red-300 text-red-900';
   return (
-    <div className={`fixed bottom-6 right-6 z-50 flex items-start gap-3 px-4 py-3 rounded-lg border shadow-lg max-w-sm w-full ${colors}`}>
+    <div className={`fixed bottom-6 right-6 z-[60] flex items-start gap-3 px-4 py-3 rounded-lg border shadow-lg max-w-sm w-full ${colors}`}>
       <p className="text-sm font-medium flex-1">{message.text}</p>
       <button onClick={onClose} className="shrink-0 opacity-60 hover:opacity-100 transition-opacity">
         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -542,6 +543,23 @@ const intersectSets = (sets) => {
   return result;
 };
 
+// Same limits as the ML service schemas
+const MAX_NAME_LENGTH = 128;
+const MIN_HIDDEN_SIZE = 4;
+
+const getNameError = (name) => {
+  if (/[^a-zA-Z0-9_-]/.test(name)) return 'Use only letters, numbers, underscores and hyphens.';
+  if (name.length > MAX_NAME_LENGTH) return `Use at most ${MAX_NAME_LENGTH} characters.`;
+  return null;
+};
+
+const getHiddenSizeError = (value) => {
+  const size = Number(value);
+  return Number.isInteger(size) && size >= MIN_HIDDEN_SIZE
+    ? null
+    : `Enter a whole number of at least ${MIN_HIDDEN_SIZE}.`;
+};
+
 const CreateModelModal = memo(({ showCreateModal, setShowCreateModal, handleCreateModel, mlUrl, dataStorageUrl }) => {
   const [formData, setFormData] = useState({
     name: '',
@@ -551,7 +569,7 @@ const CreateModelModal = memo(({ showCreateModal, setShowCreateModal, handleCrea
     window_duration_seconds: 60,
     lookback_steps: 30,
     forecast_steps: 5,
-    percentile_threshold: 95.0
+    threshold_percentile: 95
   });
   const [isCreating, setIsCreating] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -572,6 +590,7 @@ const CreateModelModal = memo(({ showCreateModal, setShowCreateModal, handleCrea
         window_duration_seconds: 60,
         lookback_steps: 30,
         forecast_steps: 5,
+        threshold_percentile: 95,
       });
       setShowAdvanced(false);
       setHiddenSize(32);
@@ -622,8 +641,12 @@ const CreateModelModal = memo(({ showCreateModal, setShowCreateModal, handleCrea
     }));
   };
 
+  const nameError = getNameError(formData.name);
+  const hiddenSizeError = !isAnomaly && showAdvanced ? getHiddenSizeError(hiddenSize) : null;
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (nameError || hiddenSizeError) return;
     setIsCreating(true);
     const body = isAnomaly
       ? {
@@ -631,7 +654,7 @@ const CreateModelModal = memo(({ showCreateModal, setShowCreateModal, handleCrea
         config: {
           input_fields: formData.input_fields,
           window_duration_seconds: parseInt(formData.window_duration_seconds),
-          lookback_steps: parseInt(formData.lookback_steps),
+          threshold_percentile: parseFloat(formData.threshold_percentile),
         },
       }
       : {
@@ -643,8 +666,7 @@ const CreateModelModal = memo(({ showCreateModal, setShowCreateModal, handleCrea
           window_duration_seconds: parseInt(formData.window_duration_seconds),
           lookback_steps: parseInt(formData.lookback_steps),
           forecast_steps: parseInt(formData.forecast_steps),
-          percentile_threshold: parseFloat(formData.percentile_threshold),
-          ...(showAdvanced ? { hidden_size: parseInt(hiddenSize) } : {}),
+          ...(showAdvanced ? { hidden_size: Number(hiddenSize) } : {}),
         },
       };
     await handleCreateModel(body, isAnomaly);
@@ -676,11 +698,12 @@ const CreateModelModal = memo(({ showCreateModal, setShowCreateModal, handleCrea
               value={formData.name}
               onChange={(e) => setFormData({ ...formData, name: e.target.value.replace(/ /g, '_') })}
               placeholder="e.g. latency_ann_60"
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${nameError ? 'border-red-500' : 'border-gray-300'}`}
               required
-              pattern="\S+"
-              title="Model name cannot contain spaces"
+              aria-invalid={!!nameError}
+              aria-describedby={nameError ? 'model-name-error' : undefined}
             />
+            {nameError && <p id="model-name-error" className="mt-1 text-xs text-red-600">{nameError}</p>}
           </div>
 
           {/* Anomaly Checkbox */}
@@ -770,14 +793,16 @@ const CreateModelModal = memo(({ showCreateModal, setShowCreateModal, handleCrea
                 <input
                   type="number"
                   min="1"
-                  value={formData.percentile_threshold}
+                  max="99.9"
+                  step="0.1"
+                  value={formData.threshold_percentile}
                   onChange={(e) => {
                     let v = parseFloat(e.target.value);
                     if (Number.isNaN(v)) {
-                      setFormData({ ...formData, percentile_threshold: '' });
+                      setFormData({ ...formData, threshold_percentile: '' });
                     } else {
                       v = Math.max(1.0, Math.min(99.9, Math.round(v * 10) / 10));
-                      setFormData({ ...formData, percentile_threshold: v });
+                      setFormData({ ...formData, threshold_percentile: v });
                     }
                   }}
                   className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
@@ -822,11 +847,13 @@ const CreateModelModal = memo(({ showCreateModal, setShowCreateModal, handleCrea
                     <label className="block text-xs font-medium text-gray-600 mb-1">Hidden Size (default 32)</label>
                     <input
                       type="number"
-                      min="1"
                       value={hiddenSize}
                       onChange={(e) => setHiddenSize(e.target.value)}
-                      className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                      className={`w-full px-2 py-1.5 text-sm border rounded focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${hiddenSizeError ? 'border-red-500' : 'border-gray-300'}`}
+                      aria-invalid={!!hiddenSizeError}
+                      aria-describedby={hiddenSizeError ? 'hidden-size-error' : undefined}
                     />
+                    {hiddenSizeError && <p id="hidden-size-error" className="mt-1 text-xs text-red-600">{hiddenSizeError}</p>}
                   </div>
                 </div>
               )}
@@ -844,7 +871,7 @@ const CreateModelModal = memo(({ showCreateModal, setShowCreateModal, handleCrea
             </button>
             <button
               type="submit"
-              disabled={isCreating || formData.input_fields.length === 0 || (!isAnomaly && formData.output_fields.length === 0)}
+              disabled={isCreating || !!nameError || !!hiddenSizeError || formData.input_fields.length === 0 || (!isAnomaly && formData.output_fields.length === 0)}
               className="flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 text-white font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {isCreating ? (
@@ -943,14 +970,14 @@ const AllJobsModal = ({ showModal, setShowModal, mlUrl, onJobsUpdate }) => {
       // Merge and sort both job types
       const allJobs = [...forecastJobs, ...anomalyJobs];
       const sorted = allJobs.sort((a, b) => {
-        const aActive = a.status === 'running' || a.status === 'pending';
-        const bActive = b.status === 'running' || b.status === 'pending';
+        const aActive = a.status === 'running' || a.status === 'queued';
+        const bActive = b.status === 'running' || b.status === 'queued';
         if (aActive !== bActive) return aActive ? -1 : 1;
         return new Date(b.created_at ?? 0) - new Date(a.created_at ?? 0);
       });
 
       setJobs(sorted);
-      onJobsUpdate?.(sorted.filter(j => j.status === 'running' || j.status === 'pending').length);
+      onJobsUpdate?.(sorted.filter(j => j.status === 'running' || j.status === 'queued').length);
     } catch (err) {
       console.error('Failed to fetch jobs:', err.message);
     } finally {
@@ -972,7 +999,7 @@ const AllJobsModal = ({ showModal, setShowModal, mlUrl, onJobsUpdate }) => {
     if (status === 'completed') return `${base} bg-green-100 text-green-800`;
     if (status === 'failed') return `${base} bg-red-100 text-red-800`;
     if (status === 'running') return `${base} bg-yellow-100 text-yellow-800`;
-    if (status === 'pending') return `${base} bg-blue-100 text-blue-800`;
+    if (status === 'queued') return `${base} bg-blue-100 text-blue-800`;
     return `${base} bg-gray-100 text-gray-700`;
   };
 
@@ -1117,10 +1144,10 @@ const TrainingModal = ({ model, mlUrl, onClose, onStartTraining, isTraining }) =
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cpu: resourceCpu, memory: resourceMemory }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw await toApiError(res);
       setResourceSaveMsg({ type: 'success', text: 'Resources saved.' });
     } catch (err) {
-      setResourceSaveMsg({ type: 'error', text: `Failed to save: ${err.message}` });
+      setResourceSaveMsg({ type: 'error', text: `Could not save resources. ${getUserMessage(err)}` });
     } finally {
       setSavingResources(false);
       setTimeout(() => setResourceSaveMsg(null), 3000);
@@ -1138,8 +1165,8 @@ const TrainingModal = ({ model, mlUrl, onClose, onStartTraining, isTraining }) =
       const data = await res.json();
       const raw = Array.isArray(data) ? data : [];
       setJobs(raw.sort((a, b) => {
-        const aActive = a.status === 'running' || a.status === 'pending';
-        const bActive = b.status === 'running' || b.status === 'pending';
+        const aActive = a.status === 'running' || a.status === 'queued';
+        const bActive = b.status === 'running' || b.status === 'queued';
         if (aActive !== bActive) return aActive ? -1 : 1;
         return new Date(b.created_at ?? 0) - new Date(a.created_at ?? 0);
       }));
@@ -1178,7 +1205,7 @@ const TrainingModal = ({ model, mlUrl, onClose, onStartTraining, isTraining }) =
     if (status === 'completed') return `${base} bg-green-100 text-green-800`;
     if (status === 'failed') return `${base} bg-red-100 text-red-800`;
     if (status === 'running') return `${base} bg-yellow-100 text-yellow-800`;
-    if (status === 'pending') return `${base} bg-blue-100 text-blue-800`;
+    if (status === 'queued') return `${base} bg-blue-100 text-blue-800`;
     return `${base} bg-gray-100 text-gray-700`;
   };
 
@@ -1302,7 +1329,7 @@ const TrainingModal = ({ model, mlUrl, onClose, onStartTraining, isTraining }) =
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {jobs.map((job) => {
-                      const isActive = job.status === 'running' || job.status === 'pending';
+                      const isActive = job.status === 'running' || job.status === 'queued';
                       return (
                         <tr key={job.job_id} className="hover:bg-gray-50">
                           <td className="px-4 py-2">
@@ -1602,16 +1629,6 @@ const ModelDetailsModal = memo(({ showModal, setShowModal, selectedModel, loadin
 
         <div className="sticky bottom-0 bg-gray-50 border-t border-gray-200 px-6 py-4 flex-shrink-0">
           <div className="flex gap-3">
-            <a
-              href={selectedModel.modelType === 'anomaly'
-                ? `${mlUrl}/v1/anomaly/models/${modelDetails.id}`
-                : `${mlUrl}/v1/models/${modelDetails.id}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors text-center text-sm"
-            >
-              View JSON
-            </a>
             <button
               onClick={() => setShowModal(false)}
               className="flex-1 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg transition-colors text-sm"
@@ -1747,7 +1764,7 @@ const MLModels = () => {
         ? `${mlUrl}/v1/models?output_field=${encodeURIComponent(field)}&include_details=true`
         : `${mlUrl}/v1/models?include_details=true`;
       const forecastResponse = await authFetch(forecastUrl);
-      if (!forecastResponse.ok) throw new Error(`HTTP error! status: ${forecastResponse.status}`);
+      if (!forecastResponse.ok) throw await toApiError(forecastResponse);
       const forecastData = await forecastResponse.json();
       const forecastModels = (Array.isArray(forecastData) ? forecastData : [forecastData]).map(m => ({
         ...m,
@@ -1783,10 +1800,10 @@ const MLModels = () => {
     } catch (err) {
       console.error('Failed to fetch models:', err.message);
       if (isInitial) {
-        setError(`Failed to load models: ${err.message}`);
+        setError(`Could not load models. ${getUserMessage(err)}`);
         setModels([]);
       } else {
-        setTimedTrainingMessage({ type: 'error', text: `Failed to refresh models: ${err.message}` });
+        setTimedTrainingMessage({ type: 'error', text: `Could not refresh models. ${getUserMessage(err)}` });
       }
     } finally {
       setLoading(false);
@@ -1806,7 +1823,7 @@ const MLModels = () => {
         ? `${mlUrl}/v1/anomaly/models/${model.id}`
         : `${mlUrl}/v1/models/${model.id}`;
       const response = await authFetch(endpoint);
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      if (!response.ok) throw await toApiError(response);
       setModelDetails(await response.json());
     } catch (err) {
       console.error('Failed to fetch model details:', err.message);
@@ -1827,16 +1844,15 @@ const MLModels = () => {
         if (!response.ok) return;
         const job = await response.json();
         setTimedTrainingMessage({ type: 'info', text: `Training job ${jobId.slice(0, 8)}… - ${job.status} (${modelName})` });
-        if (job.status === 'completed' || job.status === 'failed') {
+        if (['completed', 'failed', 'cancelled'].includes(job.status)) {
           clearInterval(pollingRef.current[modelId]);
           delete pollingRef.current[modelId];
           setTrainingModelIds(prev => { const next = new Set(prev); next.delete(modelId); return next; });
           setTimedTrainingMessage({
-            type: job.status === 'completed' ? 'success' : 'error',
-            text: job.status === 'completed'
-              ? `Training completed for ${modelName}`
-              : `Training failed for ${modelName}: ${job.error_message || 'unknown error'}`,
-          });
+            completed: { type: 'success', text: `Training completed for ${modelName}` },
+            cancelled: { type: 'info', text: `Training cancelled for ${modelName}` },
+            failed: { type: 'error', text: `Training failed for ${modelName}: ${job.error_message || 'unknown error'}` },
+          }[job.status]);
           fetchModels(filterField);
         }
       } catch (err) {
@@ -1863,13 +1879,13 @@ const MLModels = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model_id: trainTarget.id, lookback_seconds: lookbackSeconds }),
       });
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      if (!response.ok) throw await toApiError(response);
       const data = await response.json();
       setTimedTrainingMessage({ type: 'info', text: `Training started for ${trainTarget.name} (job ${data.job_id?.slice(0, 8)}…)` });
       startPollingJob(data.job_id, trainTarget.id, trainTarget.name, trainTarget.modelType);
     } catch (err) {
       console.error('Failed to start training:', err.message);
-      setTimedTrainingMessage({ type: 'error', text: `Failed to start training: ${err.message}` });
+      setTimedTrainingMessage({ type: 'error', text: `Could not start training. ${getUserMessage(err)}` });
       setTrainingModelIds(prev => { const next = new Set(prev); next.delete(trainTarget.id); return next; });
     }
   }, [mlUrl, trainTarget, startPollingJob]);
@@ -1880,15 +1896,11 @@ const MLModels = () => {
       const response = await authFetch(`${mlUrl}/v1/performance/${encodeURIComponent(outputField)}/set-best/${model.id}`, {
         method: 'POST',
       });
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        const detail = errorData.detail;
-        throw new Error((detail && typeof detail === 'object' ? detail.message : detail) || `HTTP error! status: ${response.status}`);
-      }
+      if (!response.ok) throw await toApiError(response);
       setTimedTrainingMessage({ type: 'success', text: `${model.name} is now the best model for ${outputField}` });
       await fetchModels(filterField);
     } catch (err) {
-      setTimedTrainingMessage({ type: 'error', text: `Failed to set best model: ${err.message}` });
+      setTimedTrainingMessage({ type: 'error', text: `Could not set the best model. ${getUserMessage(err)}` });
     }
   }, [mlUrl, fetchModels, filterField]);
 
@@ -1896,7 +1908,7 @@ const MLModels = () => {
     setTimedTrainingMessage(null);
     try {
       const response = await authFetch(`${mlUrl}/v1/models/${model.id}`);
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      if (!response.ok) throw await toApiError(response);
       const details = await response.json();
       const outputFields = details.config?.output_fields ?? [];
       if (outputFields.length === 0) {
@@ -1910,7 +1922,7 @@ const MLModels = () => {
         setForceFields(outputFields);
       }
     } catch (err) {
-      setTimedTrainingMessage({ type: 'error', text: `Failed to fetch model details: ${err.message}` });
+      setTimedTrainingMessage({ type: 'error', text: `Could not load model details. ${getUserMessage(err)}` });
     }
   }, [mlUrl, setModelAsBest]);
 
@@ -1922,15 +1934,11 @@ const MLModels = () => {
         ? `${mlUrl}/v1/anomaly/models/${model.id}`
         : `${mlUrl}/v1/models/${model.id}`;
       const response = await authFetch(endpoint, { method: 'DELETE' });
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        const detail = errorData.detail;
-        throw new Error((detail && typeof detail === 'object' ? detail.message : detail) || `HTTP error! status: ${response.status}`);
-      }
+      if (!response.ok) throw await toApiError(response);
       setTimedTrainingMessage({ type: 'success', text: `Model ${model.name} deleted successfully` });
       await fetchModels(filterField);
     } catch (err) {
-      setTimedTrainingMessage({ type: 'error', text: `Failed to delete model: ${err.message}` });
+      setTimedTrainingMessage({ type: 'error', text: `Could not delete model. ${getUserMessage(err)}` });
     }
   }, [mlUrl, fetchModels, filterField]);
 
@@ -1945,11 +1953,7 @@ const MLModels = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData),
       });
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        const detail = errorData.detail;
-        throw new Error((detail && typeof detail === 'object' ? detail.message : detail) || `HTTP error! status: ${response.status}`);
-      }
+      if (!response.ok) throw await toApiError(response);
       const data = await response.json();
       setTimedTrainingMessage({ type: 'success', text: `Model ${data.name} created successfully` });
       // Track newly created model for highlighting
@@ -1958,7 +1962,7 @@ const MLModels = () => {
       await fetchModels(filterField);
       return true;
     } catch (err) {
-      setTimedTrainingMessage({ type: 'error', text: `Failed to create model: ${err.message}` });
+      setTimedTrainingMessage({ type: 'error', text: `Could not create model. ${getUserMessage(err)}` });
       return false;
     }
   }, [mlUrl, fetchModels, filterField]);
