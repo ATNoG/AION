@@ -13,6 +13,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from src.core.config import settings
+from src.core.exceptions import TrainingCancelled
 from src.db.model_config import ModelConfigDB
 from src.db.training_job import TrainingJobDB
 from src.schemas.training import TrainingJobStatus
@@ -192,8 +193,10 @@ class TrainingService:
                 # Always release lock
                 self._release_training_lock(job.model_id)
 
+        except TrainingCancelled:
+            logger.info(f"Job {job_id}: Training interrupted by cancellation")
         except Exception as e:
-            # If job was cancelled, InterruptedError will be raised - don't overwrite status
+            # Don't overwrite the status if the job was cancelled in the meantime
             job = self.get_job(job_id)
             if job and job.status == TrainingJobStatus.CANCELLED:
                 logger.info(f"Job {job_id}: Training interrupted by cancellation")
@@ -206,8 +209,8 @@ class TrainingService:
                 self.db.commit()
 
     def get_job(self, job_id: str) -> TrainingJobDB | None:
-        """Get training job by ID."""
-        return self.db.get(TrainingJobDB, job_id)
+        """Get training job by ID, always reading its current state from the database."""
+        return self.db.get(TrainingJobDB, job_id, populate_existing=True)
 
     def list_jobs(
         self, model_id: str | None = None, status: str | None = None
@@ -259,9 +262,21 @@ class TrainingService:
         if job.status not in [TrainingJobStatus.QUEUED, TrainingJobStatus.RUNNING]:
             raise ValueError(f"Job {job_id} is not in a cancellable state")
 
-        # Update job status
-        job.status = TrainingJobStatus.CANCELLED
-        job.completed_at = datetime.now()
+        # Atomic, so a worker cannot start the job between the check and the update
+        never_started = (
+            self.db.execute(
+                update(TrainingJobDB)
+                .where(TrainingJobDB.job_id == job_id)
+                .where(TrainingJobDB.status == TrainingJobStatus.QUEUED)
+                .values(
+                    status=TrainingJobStatus.CANCELLED, completed_at=datetime.now()
+                )
+            ).rowcount
+            > 0
+        )
+        if not never_started:
+            job.status = TrainingJobStatus.CANCELLED
+            job.completed_at = datetime.now()
         self.db.commit()
 
         logger.info(f"Job {job_id} marked as cancelled")
@@ -287,6 +302,9 @@ class TrainingService:
             finally:
                 self._release_training_lock(job.model_id)
                 logger.info(f"Released training lock for model {job.model_id}")
+        elif never_started:
+            # The worker skips cancelled jobs without releasing the lock
+            self._release_training_lock(job.model_id)
         # else: thread pool worker releases the lock via execute_training's finally block
 
     def _acquire_training_lock(self, model_id: str) -> bool:
@@ -417,7 +435,7 @@ class TrainingService:
             MLflow run ID
 
         Raises:
-            InterruptedError: If training is cancelled
+            TrainingCancelled: If training is cancelled
         """
         # normalize architecture to string (may come in as ArchitectureType enum)
         architecture_id = (
@@ -692,7 +710,7 @@ class TrainingService:
             Final training loss
 
         Raises:
-            InterruptedError: If training is cancelled
+            TrainingCancelled: If training is cancelled
         """
 
         def status_callback(epoch, max_epochs, loss, **kwargs):
@@ -704,7 +722,7 @@ class TrainingService:
             job = self.get_job(job_id)
             if job and job.status == TrainingJobStatus.CANCELLED:
                 logger.warning(f"Job {job_id} cancelled at epoch {epoch}")
-                raise InterruptedError("Training cancelled by user")
+                raise TrainingCancelled
 
         logger.info(
             f"Starting training: {epochs} epochs, batch_size={batch_size}, lr={learning_rate}"
