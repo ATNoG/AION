@@ -85,8 +85,9 @@ make dev
 ```bash
 make prod 
 ```
-> Note that in this mode we only expose ports for nginx, ingestion service and decision service.
-> Keycloak, MLflow, Postgres, RustFS and the observability stack listen on `127.0.0.1` only. To open Grafana from another machine, use `ssh -L 3000:localhost:3000 <host>`.
+> Note that in this mode we only expose ports for nginx, ingestion service, decision service and Grafana.
+> Keycloak, MLflow, Postgres, RustFS, Prometheus, Loki and Alloy listen on `127.0.0.1` only.
+> Grafana (port 3000) has no login. Visitors can see and edit dashboards, but they are not admins.
 > Training on k3s needs `INTERNAL_BIND_IP` in `.env`.
 
 ### Quick Start (Producer)

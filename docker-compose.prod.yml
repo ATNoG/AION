@@ -1,5 +1,5 @@
-# Production override. Published on every interface: nginx, data-ingestion and
-# decision. The other ports are removed, or bound to INTERNAL_BIND_IP (this
+# Production override. Published on every interface: nginx, data-ingestion,
+# decision and Grafana. The other ports are removed, or bound to INTERNAL_BIND_IP (this
 # machine only by default) so they stay reachable through an SSH tunnel.
 services:
   nginx:
@@ -43,10 +43,14 @@ services:
       - "${INTERNAL_BIND_IP:-127.0.0.1}:${RUSTFS_HOST_PORT}:9000"
       - "${INTERNAL_BIND_IP:-127.0.0.1}:${RUSTFS_CONSOLE_HOST_PORT}:9001"
 
-  # Observability: Grafana gives every visitor admin rights
+  # Grafana is open without a login, so visitors must not be admins: an admin can
+  # add data sources that reach the internal services. The default admin account
+  # is not created, so nobody can log in with its known password.
   grafana:
-    ports: !override
-      - "127.0.0.1:3000:3000"
+    environment:
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Editor
+      - GF_AUTH_DISABLE_LOGIN_FORM=true
+      - GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION=true
   prometheus:
     ports: !override
       - "127.0.0.1:9009:9090"
