@@ -85,7 +85,10 @@ make dev
 ```bash
 make prod 
 ```
-> Note that in this mode we only expose ports for nginx, ingestion service , decision service and observability stack.
+> Note that in this mode we only expose ports for nginx, ingestion service, decision service and Grafana.
+> Keycloak, MLflow, Postgres, RustFS, Prometheus, Loki and Alloy listen on `127.0.0.1` only.
+> Grafana (port 3000) has no login. Visitors can see and edit dashboards, but they are not admins.
+> Training on k3s needs `INTERNAL_BIND_IP` in `.env`.
 
 ### Quick Start (Producer)
 As for now we only support `Nef_event_exposure` on ingestion service. (without auth). If you don't have one then you can run the simulator we provide. Note that this simulator follows TS 29.591 but only sends random values.

@@ -10,6 +10,7 @@ services:
       KC_PROXY_HEADERS: xforwarded
       KC_HOSTNAME: ${KC_HOSTNAME:-localhost}
       KC_HOSTNAME_STRICT: "false"
+      KC_HEALTH_ENABLED: "true"
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
     ports:
@@ -19,7 +20,15 @@ services:
       - ./keycloak/aion-realm.json:/opt/keycloak/data/import/aion-realm.json:ro
       - ./keycloak/aion-theme:/opt/keycloak/themes/aion:ro
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8080/auth/health/ready || exit 1"]
+      # The image has no curl or wget; health is served on the management port.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /auth/health/ready HTTP/1.0\r\n\r\n' >&3 &&
+          read -r _ status _ <&3 && [[ $$status == 200 ]]
       interval: 15s
       timeout: 10s
       retries: 10

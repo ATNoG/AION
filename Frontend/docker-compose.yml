@@ -24,7 +24,7 @@ services:
       - MLFLOW_HOST=${MLFLOW_HOST}
       - MLFLOW_PORT=${MLFLOW_PORT}
     healthcheck:
-      test: ["CMD-SHELL", "service nginx status"]
+      test: ["CMD", "curl", "-fsSk", "-o", "/dev/null", "https://127.0.0.1/health"]
       interval: 10s
       timeout: 10s
       retries: 20

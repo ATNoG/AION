@@ -5,7 +5,7 @@ help:
 	@echo ""
 	@echo "Usage:"
 	@echo "  make dev       Start in DEV mode (all ports exposed)"
-	@echo "  make prod      Start in PROD mode (only Nginx exposed)"
+	@echo "  make prod      Start in PROD mode (internal ports on localhost only)"
 	@echo "  make down      Stop all services"
 	@echo "  make build     Rebuild and start (dev)"
 	@echo "  make logs      Follow logs"
